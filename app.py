@@ -74,7 +74,6 @@ YTM_CSS = """
         height: 56px !important;
     }
 
-    /* Left Navigation Rail */
     section[data-testid="stSidebar"] {
         background-color: var(--ytm-rail) !important;
         border-right: 1px solid var(--ytm-border) !important;
@@ -91,7 +90,6 @@ YTM_CSS = """
         font-family: 'Roboto', sans-serif !important;
     }
 
-    /* Main Content Canvas */
     .block-container {
         padding-top: 4.2rem !important;
         padding-left: 2rem !important;
@@ -105,7 +103,6 @@ YTM_CSS = """
         font-family: 'Roboto', sans-serif !important;
     }
 
-    /* Invisible helper iframes & hidden sync button */
     [data-testid="stElementContainer"]:has(iframe[height="0"]) {
         position: absolute !important;
         width: 0 !important;
@@ -119,7 +116,6 @@ YTM_CSS = """
         display: none !important;
     }
 
-    /* YTM Brand Header */
     .ytm-brand {
         display: flex;
         align-items: center;
@@ -204,7 +200,6 @@ YTM_CSS = """
         caret-color: #ffffff !important;
     }
 
-    /* Section Headers */
     .ytm-section-eyebrow {
         font-size: 0.75rem;
         font-weight: 500;
@@ -222,7 +217,6 @@ YTM_CSS = """
         line-height: 1.2;
     }
 
-    /* YTM Square Media Cards */
     .ytm-card {
         background: transparent;
         border-radius: 6px;
@@ -270,7 +264,7 @@ YTM_CSS = """
         margin-bottom: 8px;
     }
 
-    /* YTM Pill Buttons */
+    /* Clean Pill Buttons (no extra circle badges) */
     div.stButton > button, div.stFormSubmitButton > button {
         background-color: var(--ytm-pill) !important;
         color: #ffffff !important;
@@ -298,7 +292,6 @@ YTM_CSS = """
         color: #ffffff !important;
     }
 
-    /* Sidebar Navigation Items */
     section[data-testid="stSidebar"] div.stButton > button {
         background-color: transparent !important;
         border: none !important;
@@ -314,7 +307,6 @@ YTM_CSS = """
         background-color: var(--ytm-surface-hover) !important;
     }
 
-    /* Watch / Song Page Split Layout */
     .ytm-watch-art {
         max-width: 360px;
         margin: 0 auto;
@@ -341,7 +333,6 @@ YTM_CSS = """
         margin-bottom: 14px;
     }
 
-    /* Queue Row */
     .ytm-queue-row {
         display: flex;
         align-items: center;
@@ -380,7 +371,6 @@ YTM_CSS = """
         text-overflow: ellipsis;
     }
 
-    /* Responsive Breakpoints */
     @media (max-width: 1024px) {
         .block-container {
             padding-left: 1.1rem !important;
@@ -421,6 +411,20 @@ def get_gist_config() -> tuple:
     if token and gist_id:
         return str(token).strip(), str(gist_id).strip()
     return None, None
+
+
+def get_cookies_path() -> Optional[str]:
+    env_path = os.environ.get("YTDLP_COOKIES_FILE", "").strip()
+    if env_path and Path(env_path).is_file():
+        return env_path
+    try:
+        secret_path = str(st.secrets.get("YTDLP_COOKIES_FILE") or "").strip()
+        if secret_path and Path(secret_path).is_file():
+            return secret_path
+    except Exception:
+        pass
+    default_cookies = BASE_DIR / "cookies.txt"
+    return str(default_cookies) if default_cookies.is_file() else None
 
 
 def _gist_headers(token: str, with_body: bool = False) -> Dict[str, str]:
@@ -612,19 +616,28 @@ def save_json_list(file_path: Path, items: List[Dict[str, Any]]) -> None:
 
 
 # ----------------------------------------------------------------------------
-# Fast yt-dlp helpers & Trending Nepali Loader
+# yt-dlp helpers & Trending Nepali Loader
 # ----------------------------------------------------------------------------
+def _base_ydl_opts(cookies_path: Optional[str]) -> Dict[str, Any]:
+    opts: Dict[str, Any] = {
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": 8,
+        "retries": 1,
+    }
+    if cookies_path:
+        opts["cookiefile"] = cookies_path
+    return opts
+
+
 def _yt_search(query: str, limit: int) -> List[Dict[str, Any]]:
     clean_query = query.strip()
     if not clean_query:
         return []
     opts = {
-        "quiet": True,
-        "no_warnings": True,
+        **_base_ydl_opts(get_cookies_path()),
         "extract_flat": "in_playlist",
         "skip_download": True,
-        "socket_timeout": 6,
-        "retries": 1,
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"ytsearch{limit}:{clean_query}", download=False)
@@ -679,13 +692,10 @@ def get_similar_tracks(
 
     if track_id and not track_id.startswith("http") and not track_id.startswith("track_"):
         opts = {
-            "quiet": True,
-            "no_warnings": True,
+            **_base_ydl_opts(get_cookies_path()),
             "extract_flat": "in_playlist",
             "skip_download": True,
             "playlistend": limit + 8,
-            "socket_timeout": 6,
-            "retries": 1,
         }
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -758,15 +768,16 @@ def get_related_tracks(artist: str, title: str, exclude_id: str, limit: int = 12
 def resolve_stream(webpage_url: str) -> Optional[Dict[str, Any]]:
     if not webpage_url:
         return None
-    opts = {
-        "quiet": True,
-        "no_warnings": True,
+    cookies_path = get_cookies_path()
+    opts: Dict[str, Any] = {
+        **_base_ydl_opts(cookies_path),
         "format": "bestaudio[ext=m4a]/bestaudio[acodec!=none]/bestaudio/best",
         "noplaylist": True,
-        "socket_timeout": 6,
-        "retries": 1,
-        "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
     }
+    if not cookies_path:
+        # Avoid forcing android player client when unauthenticated to prevent PO-token bot blocks
+        opts["extractor_args"] = {"youtube": {"player_client": ["default", "web"]}}
+
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(webpage_url, download=False)
     if not isinstance(info, dict):
@@ -836,7 +847,6 @@ def ensure_storage_ready() -> None:
 
 
 def toggle_favorite(track: Dict[str, Any]) -> None:
-    """Strictly updates favorites ONLY—never alters current_track, is_playing, or player_seq."""
     safe = normalize_track(track)
     if not safe:
         return
@@ -1018,7 +1028,7 @@ PLAYER_JS = r"""
   }
 
   function build() {
-    var pl = { v: 6, track: null, upcoming: [], seq: -1, sid: null, advancing: false, dragging: false };
+    var pl = { v: 7, track: null, upcoming: [], seq: -1, sid: null, advancing: false, dragging: false };
 
     var existing = D.getElementById("ytm-bottom-bar");
     if (existing) existing.remove();
@@ -1033,7 +1043,6 @@ PLAYER_JS = r"""
       "display:none;flex-direction:column;justify-content:center;" +
       "padding:6px 18px 8px 18px;font-family:Roboto,sans-serif;color:#fff;box-sizing:border-box;";
 
-    // Faint floating timer tooltip while moving/dragging slider
     var hoverTimer = D.createElement("div");
     hoverTimer.id = "ytm-seek-tooltip";
     hoverTimer.style.cssText =
@@ -1045,7 +1054,6 @@ PLAYER_JS = r"""
     hoverTimer.textContent = "0:00";
     D.body.appendChild(hoverTimer);
 
-    // Top-edge full-width interactive seek bar
     var topSeekWrap = D.createElement("div");
     topSeekWrap.style.cssText =
       "position:absolute;top:-7px;left:0;right:0;height:14px;cursor:pointer;" +
@@ -1064,12 +1072,10 @@ PLAYER_JS = r"""
     topSeekWrap.appendChild(trackBg);
     bar.appendChild(topSeekWrap);
 
-    // Main horizontal row inside bottom bar
     var mainRow = D.createElement("div");
     mainRow.style.cssText =
       "display:flex;align-items:center;justify-content:space-between;width:100%;gap:12px;";
 
-    // Left: Transport buttons + Time + Visible Range Slider
     var left = D.createElement("div");
     left.style.cssText = "display:flex;align-items:center;gap:10px;flex:1;min-width:0;";
 
@@ -1115,7 +1121,6 @@ PLAYER_JS = r"""
     left.appendChild(inlineSlider);
     left.appendChild(durTimeEl);
 
-    // Center: Cover Art + Title + Artist
     var center = D.createElement("div");
     center.style.cssText =
       "display:flex;align-items:center;gap:12px;max-width:36vw;min-width:0;overflow:hidden;";
@@ -1134,7 +1139,6 @@ PLAYER_JS = r"""
     center.appendChild(cover);
     center.appendChild(meta);
 
-    // Right: Volume Slider
     var right = D.createElement("div");
     right.style.cssText = "display:flex;align-items:center;gap:8px;min-width:105px;justify-content:flex-end;";
     var volIcon = D.createElement("span");
@@ -1186,7 +1190,6 @@ PLAYER_JS = r"""
       }
     }
 
-    // Top bar pointer scrubbing
     function handleTopBarPointer(e, apply) {
       var rect = topSeekWrap.getBoundingClientRect();
       var ratio = (e.clientX - rect.left) / rect.width;
@@ -1217,7 +1220,6 @@ PLAYER_JS = r"""
       }
     });
 
-    // Inline range slider scrubbing with faint floating timer
     inlineSlider.addEventListener("pointerdown", function () { pl.dragging = true; });
     inlineSlider.addEventListener("input", function () {
       var ratio = parseFloat(inlineSlider.value) / 1000;
@@ -1374,7 +1376,6 @@ PLAYER_JS = r"""
         }
         pl.upcoming = ups;
       }
-      // Strictly ignore reruns where p.seq === pl.seq (e.g. clicking Like or switching pages)
       if (p.seq > pl.seq) {
         pl.seq = p.seq;
         if (!p.playing) {
@@ -1398,7 +1399,7 @@ PLAYER_JS = r"""
   }
 
   var pl = P.__ytmPlayer;
-  if (!pl || pl.v !== 6) pl = build();
+  if (!pl || pl.v !== 7) pl = build();
   pl.sync(payload);
 })();
 </script>
@@ -1430,8 +1431,6 @@ def render_player() -> None:
     track = normalize_track(ss.current_track)
     base = {"sid": ss.sid, "seq": ss.player_seq, "playing": bool(ss.is_playing and track), "scroll": scroll}
 
-    # If no new playback command was issued (e.g. user clicked Like or navigated tabs),
-    # do NOT re-resolve streams or interrupt the active audio element.
     if ss.player_seq == ss.last_emitted_seq and not scroll:
         return
 
@@ -1456,10 +1455,8 @@ def render_player() -> None:
             return
         ss.cached_current_payload = current
 
-    # 1) Start playing immediately
     emit_player_payload({**base, "current": current, "upcoming": None})
 
-    # 2) Preload upcoming songs in parallel for continuous queue / lock-screen playback
     queue = upcoming_tracks(track, PRELOAD_NEXT)
     ss.upcoming_cache = queue
     upcoming: List[Dict[str, Any]] = []
@@ -1487,30 +1484,30 @@ def render_sidebar() -> None:
             unsafe_allow_html=True,
         )
 
-        if st.button("⌂  Home", key="ytm_nav_home", use_container_width=True):
+        if st.button("Home", key="ytm_nav_home", use_container_width=True):
             ss.page = "Home"
             ss.last_query = ""
             ss.mood_filter = "All"
             st.rerun()
 
-        if st.button("🧭  Explore", key="ytm_nav_explore", use_container_width=True):
+        if st.button("Explore", key="ytm_nav_explore", use_container_width=True):
             ss.page = "Explore"
             st.rerun()
 
-        if st.button(f"▤  Library ({len(ss.favorites)})", key="ytm_nav_library", use_container_width=True):
+        if st.button(f"Library ({len(ss.favorites)})", key="ytm_nav_library", use_container_width=True):
             ss.page = "Library"
             st.rerun()
 
         if ss.current_track:
-            status_dot = "🔊" if ss.is_playing else "◉"
-            if st.button(f"{status_dot}  Now Playing", key="ytm_nav_watch", use_container_width=True):
+            status_label = "Now Playing" if ss.is_playing else "Paused Track"
+            if st.button(status_label, key="ytm_nav_watch", use_container_width=True):
                 ss.page = "Song Page"
                 st.rerun()
 
         st.markdown("<hr style='border-color:rgba(255,255,255,0.1);margin:10px 0;'>", unsafe_allow_html=True)
 
         if st.button(
-            f"👍  Liked Music  ·  {len(ss.favorites)} songs",
+            f"Liked Music · {len(ss.favorites)} songs",
             key="ytm_nav_liked_playlist",
             use_container_width=True,
         ):
@@ -1518,7 +1515,7 @@ def render_sidebar() -> None:
             st.rerun()
 
         if ss.favorites:
-            if st.button("▶  Play Liked Music", key="ytm_play_liked", use_container_width=True):
+            if st.button("Play Liked Music", key="ytm_play_liked", use_container_width=True):
                 open_song_page(ss.favorites[0], autoplay=True)
 
         gist_err = get_gist_writer().last_error
@@ -1623,7 +1620,7 @@ def render_ytm_grid(
                 )
                 b_play, b_like = st.columns([3, 1])
                 with b_play:
-                    if st.button("▶ Play", key=f"{key_prefix}_play_{tid}", use_container_width=True):
+                    if st.button("Play", key=f"{key_prefix}_play_{tid}", use_container_width=True):
                         open_song_page(clean, autoplay=True)
                 with b_like:
                     if st.button("♥" if is_fav else "♡", key=f"{key_prefix}_fav_{tid}", use_container_width=True):
@@ -1663,11 +1660,14 @@ def render_home_view() -> None:
     else:
         st.caption("Songs you play will automatically rank here by listen count.")
 
+    # 3. ON HOME PAGE: Liked Music / Favorites
+    st.markdown("<div style='height:22px;'></div>", unsafe_allow_html=True)
+    st.markdown('<div class="ytm-section-eyebrow">SAVED IN LIBRARY</div>', unsafe_allow_html=True)
+    st.markdown('<div class="ytm-section-title">Liked Music</div>', unsafe_allow_html=True)
     if ss.favorites:
-        st.markdown("<div style='height:22px;'></div>", unsafe_allow_html=True)
-        st.markdown('<div class="ytm-section-eyebrow">SAVED IN LIBRARY</div>', unsafe_allow_html=True)
-        st.markdown('<div class="ytm-section-title">Liked Music</div>', unsafe_allow_html=True)
         render_ytm_grid(ss.favorites[:8], key_prefix="ytm_home_liked")
+    else:
+        st.caption("Tap ♡ on any song to keep it here permanently.")
 
 
 def render_explore_view() -> None:
@@ -1677,12 +1677,12 @@ def render_explore_view() -> None:
     st.markdown('<div class="ytm-section-title">Moods & genres</div>', unsafe_allow_html=True)
 
     categories = [
-        ("🇳🇵 Trending Nepali Hits", "trending nepali songs 2026 official"),
-        ("🔥 Global Top Hits", "top hits music 2026"),
-        ("🌙 Late Night Chill", "chill lofi beats night"),
-        ("⚡ Workout & Energy", "high energy workout music"),
-        ("🎹 Focus & Study", "instrumental focus piano music"),
-        ("🎸 Nepali Lok & Folk", "nepali lok dohori hit songs 2026"),
+        ("Trending Nepali Hits", "trending nepali songs 2026 official"),
+        ("Global Top Hits", "top hits music 2026"),
+        ("Late Night Chill", "chill lofi beats night"),
+        ("Workout & Energy", "high energy workout music"),
+        ("Focus & Study", "instrumental focus piano music"),
+        ("Nepali Lok & Folk", "nepali lok dohori hit songs 2026"),
     ]
     cols = st.columns(3)
     for idx, (label, q) in enumerate(categories):
@@ -1708,7 +1708,7 @@ def render_library_view() -> None:
         unsafe_allow_html=True,
     )
     if ss.favorites:
-        if st.button("▶  Play All Liked Music", key="lib_play_all"):
+        if st.button("Play All Liked Music", key="lib_play_all"):
             open_song_page(ss.favorites[0], autoplay=True)
         st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
         render_ytm_grid(ss.favorites, key_prefix="ytm_library_grid")
@@ -1756,15 +1756,15 @@ def render_song_watch_view() -> None:
                 toggle_favorite(track)
                 st.rerun()
         with c2:
-            if st.button("⏸ Pause" if ss.is_playing else "▶ Play", key="watch_toggle", use_container_width=True):
+            if st.button("Pause" if ss.is_playing else "Play", key="watch_toggle", use_container_width=True):
                 ss.is_playing = not ss.is_playing
                 ss.player_seq += 1
                 st.rerun()
         with c3:
-            if st.button("⏭ Next", key="watch_next", use_container_width=True):
+            if st.button("Next", key="watch_next", use_container_width=True):
                 step_track(1)
         with c4:
-            if st.button("⏹ Stop", key="watch_stop", use_container_width=True):
+            if st.button("Stop", key="watch_stop", use_container_width=True):
                 stop_playback()
 
     with right_col:
@@ -1826,7 +1826,7 @@ def render_song_watch_view() -> None:
                 )
             with rc2:
                 if not is_active:
-                    if st.button("▶", key=f"q_play_{ss.watch_tab}_{idx}_{q_clean['id']}", use_container_width=True):
+                    if st.button("Play", key=f"q_play_{ss.watch_tab}_{idx}_{q_clean['id']}", use_container_width=True):
                         open_song_page(q_clean, autoplay=True)
 
 
