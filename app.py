@@ -1,19 +1,18 @@
+from concurrent.futures import ThreadPoolExecutor
 import html
 import json
 import os
 import tempfile
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 import streamlit as st
+import streamlit.components.v1 as components
 import yt_dlp
-
-from part2_player import render_player
 
 BASE_DIR = Path(__file__).resolve().parent
 FAVORITES_FILE = BASE_DIR / "favorites.json"
@@ -396,7 +395,7 @@ st.markdown(YTM_CSS, unsafe_allow_html=True)
 
 
 # ----------------------------------------------------------------------------
-# Persistence
+# Part 1: Persistence, yt-dlp Search/Stream Resolution & UI Views
 # ----------------------------------------------------------------------------
 def get_gist_config() -> tuple:
     try:
@@ -608,9 +607,6 @@ def save_json_list(file_path: Path, items: List[Dict[str, Any]]) -> None:
         get_gist_writer().submit(token, gist_id, file_path.name, serialized)
 
 
-# ----------------------------------------------------------------------------
-# Fast yt-dlp helpers & Trending Nepali Loader
-# ----------------------------------------------------------------------------
 def _base_ydl_opts(cookies_path: Optional[str]) -> Dict[str, Any]:
     opts: Dict[str, Any] = {
         "quiet": True,
@@ -764,9 +760,6 @@ def resolve_stream(webpage_url: str, cookies_path: Optional[str]) -> Optional[Di
     return {"url": str(url), "duration": duration}
 
 
-# ----------------------------------------------------------------------------
-# Session state & Queue Controls
-# ----------------------------------------------------------------------------
 def init_state() -> None:
     ss = st.session_state
     if "sid" in ss:
@@ -970,9 +963,6 @@ def apply_player_sync() -> None:
         record_history(track)
 
 
-# ----------------------------------------------------------------------------
-# UI Views
-# ----------------------------------------------------------------------------
 def render_screenshot_header_strip() -> None:
     ss = st.session_state
     liked_cnt = len(ss.favorites)
@@ -1347,45 +1337,9 @@ def render_song_watch_view() -> None:
                         open_song_page(q_clean, autoplay=True)
 
 
-def main() -> None:
-    init_state()
-    ensure_storage_ready()
-    apply_player_sync()
-
-    if st.button("player-sync", key="player_sync_btn"):
-        st.rerun()
-
-    render_sidebar()
-
-    page = st.session_state.page
-    if page == "Song Page":
-        render_song_watch_view()
-    elif page == "Explore":
-        render_explore_view()
-    elif page == "Library":
-        render_library_view()
-    else:
-        render_home_view()
-
-    render_player(
-        fallback_thumbnail=FALLBACK_THUMBNAIL,
-        preload_next=PRELOAD_NEXT,
-        normalize_track_fn=normalize_track,
-        resolve_stream_fn=resolve_stream,
-        get_cookies_path_fn=get_cookies_path,
-        upcoming_tracks_fn=upcoming_tracks,
-    )
-
-
-if __name__ == "__main__":
-    main()
-    from concurrent.futures import ThreadPoolExecutor
-import json
-from typing import Any, Callable, Dict, List, Optional
-
-import streamlit as st
-import streamlit.components.v1 as components
-
+# ----------------------------------------------------------------------------
+# Part 2: Audio Engine, Fast Start & Working Seek Slider
+# ----------------------------------------------------------------------------
 PLAYER_JS = r"""
 <script>
 (function () {
@@ -1425,7 +1379,6 @@ PLAYER_JS = r"""
       "display:none;flex-direction:column;justify-content:center;" +
       "padding:6px 18px 8px 18px;font-family:Roboto,sans-serif;color:#fff;box-sizing:border-box;";
 
-    // Faint floating timer badge while moving/dragging slider
     var hoverTimer = D.createElement("div");
     hoverTimer.id = "ytm-seek-tooltip";
     hoverTimer.style.cssText =
@@ -1468,7 +1421,6 @@ PLAYER_JS = r"""
     curTimeEl.textContent = "0:00";
     curTimeEl.style.cssText = "font-size:11px;color:#cccccc;min-width:34px;text-align:right;font-variant-numeric:tabular-nums;";
 
-    // Direct native range slider for smooth scrubbing to any timestamp
     var seekSlider = D.createElement("input");
     seekSlider.type = "range";
     seekSlider.min = "0";
@@ -1785,21 +1737,34 @@ PLAYER_JS = r"""
 
 def _emit_player_payload(payload: Dict[str, Any]) -> None:
     data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
-    # Non-zero minimal height avoids sandboxed iframe throttling in some browsers
     components.html(PLAYER_JS.replace("__PAYLOAD__", data), height=1)
 
 
-def render_player(
-    fallback_thumbnail: str,
-    preload_next: int,
-    normalize_track_fn: Callable[[Any, int], Optional[Dict[str, Any]]],
-    resolve_stream_fn: Callable[[str, Optional[str]], Optional[Dict[str, Any]]],
-    get_cookies_path_fn: Callable[[], Optional[str]],
-    upcoming_tracks_fn: Callable[[Dict[str, Any], int], List[Dict[str, Any]]],
-) -> None:
+def _build_player_track(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    tid = str(item.get("id") or "")
+    cache = st.session_state.get("stream_url_cache")
+    if isinstance(cache, dict) and tid in cache:
+        info = cache[tid]
+    else:
+        info = resolve_stream(item.get("webpage_url", ""), get_cookies_path())
+        if info and isinstance(cache, dict):
+            cache[tid] = info
+    if not info:
+        return None
+    return {
+        "id": item.get("id"),
+        "title": item.get("title", ""),
+        "artist": item.get("artist", ""),
+        "thumb": item.get("thumbnail", FALLBACK_THUMBNAIL),
+        "url": info["url"],
+        "duration": info.get("duration") or item.get("duration") or 0,
+    }
+
+
+def render_player() -> None:
     ss = st.session_state
     scroll = bool(ss.pop("scroll_top", False))
-    track = normalize_track_fn(ss.current_track, 0)
+    track = normalize_track(ss.current_track)
     base = {"sid": ss.sid, "seq": ss.player_seq, "playing": bool(ss.is_playing and track), "scroll": scroll}
 
     if ss.player_seq == ss.last_emitted_seq and not scroll:
@@ -1811,31 +1776,11 @@ def render_player(
         _emit_player_payload({**base, "current": None, "upcoming": None})
         return
 
-    def build_player_track(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        tid = str(item.get("id") or "")
-        cache = ss.get("stream_url_cache")
-        if isinstance(cache, dict) and tid in cache:
-            info = cache[tid]
-        else:
-            info = resolve_stream_fn(item.get("webpage_url", ""), get_cookies_path_fn())
-            if info and isinstance(cache, dict):
-                cache[tid] = info
-        if not info:
-            return None
-        return {
-            "id": item.get("id"),
-            "title": item.get("title", ""),
-            "artist": item.get("artist", ""),
-            "thumb": item.get("thumbnail", fallback_thumbnail),
-            "url": info["url"],
-            "duration": info.get("duration") or item.get("duration") or 0,
-        }
-
     if ss.cached_current_payload and ss.cached_current_payload.get("id") == track.get("id"):
         current = ss.cached_current_payload
     else:
         try:
-            current = build_player_track(track)
+            current = _build_player_track(track)
         except Exception as exc:
             st.error(f"Could not extract audio stream: {exc}")
             _emit_player_payload({**base, "current": None, "upcoming": None})
@@ -1846,15 +1791,41 @@ def render_player(
             return
         ss.cached_current_payload = current
 
-    # Start playing immediately before background-preloading upcoming tracks
     _emit_player_payload({**base, "current": current, "upcoming": None})
 
-    queue = upcoming_tracks_fn(track, preload_next)
+    queue = upcoming_tracks(track, PRELOAD_NEXT)
     ss.upcoming_cache = queue
     upcoming: List[Dict[str, Any]] = []
     if queue:
-        with ThreadPoolExecutor(max_workers=preload_next) as pool:
-            for ready in pool.map(build_player_track, queue):
+        with ThreadPoolExecutor(max_workers=PRELOAD_NEXT) as pool:
+            for ready in pool.map(_build_player_track, queue):
                 if ready:
                     upcoming.append(ready)
     _emit_player_payload({**base, "scroll": False, "current": current, "upcoming": upcoming})
+
+
+def main() -> None:
+    init_state()
+    ensure_storage_ready()
+    apply_player_sync()
+
+    if st.button("player-sync", key="player_sync_btn"):
+        st.rerun()
+
+    render_sidebar()
+
+    page = st.session_state.page
+    if page == "Song Page":
+        render_song_watch_view()
+    elif page == "Explore":
+        render_explore_view()
+    elif page == "Library":
+        render_library_view()
+    else:
+        render_home_view()
+
+    render_player()
+
+
+if __name__ == "__main__":
+    main()
