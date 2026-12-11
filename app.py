@@ -54,7 +54,7 @@ YTM_CSS = """
         --ytm-text: #ffffff;
         --ytm-text-muted: #aaaaaa;
         --ytm-red: #ff0033;
-        --ytm-player-h: 78px;
+        --ytm-player-h: 82px;
     }
 
     html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"], section.main {
@@ -96,7 +96,7 @@ YTM_CSS = """
         padding-top: 4.2rem !important;
         padding-left: 2rem !important;
         padding-right: 2rem !important;
-        padding-bottom: calc(var(--ytm-player-h) + 32px) !important;
+        padding-bottom: calc(var(--ytm-player-h) + 36px) !important;
         max-width: 100% !important;
     }
 
@@ -153,7 +153,7 @@ YTM_CSS = """
         color: #ffffff;
     }
 
-    /* 1. FULL BLACK SEARCH BAR WITH SILVER BORDER */
+    /* Full Black Search Bar with Silver Border */
     [data-testid="stForm"] {
         background-color: #000000 !important;
         border: 1.5px solid #c0c0c0 !important;
@@ -395,7 +395,7 @@ YTM_CSS = """
             padding-top: 3.6rem !important;
             padding-left: 0.75rem !important;
             padding-right: 0.75rem !important;
-            padding-bottom: 96px !important;
+            padding-bottom: 104px !important;
         }
         .ytm-watch-art {
             max-width: 240px;
@@ -756,7 +756,6 @@ def get_related_tracks(artist: str, title: str, exclude_id: str, limit: int = 12
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def resolve_stream(webpage_url: str) -> Optional[Dict[str, Any]]:
-    """Fast audio stream extraction using android/web player clients to avoid slow JS cipher parsing."""
     if not webpage_url:
         return None
     opts = {
@@ -795,8 +794,8 @@ def init_state() -> None:
     if "sid" in ss:
         return
     ss.sid = uuid.uuid4().hex
-    ss.page = "Home"  # "Home" | "Explore" | "Library" | "Song Page"
-    ss.watch_tab = "UP NEXT"  # "UP NEXT" | "RELATED"
+    ss.page = "Home"
+    ss.watch_tab = "UP NEXT"
     ss.mood_filter = "All"
 
     configured = bool(get_gist_config()[0])
@@ -812,6 +811,8 @@ def init_state() -> None:
     ss.current_track = ss.history[0] if ss.history else None
     ss.is_playing = False
     ss.player_seq = 0
+    ss.last_emitted_seq = -1
+    ss.cached_current_payload = None
     ss.scroll_top = False
     ss.upcoming_cache = []
 
@@ -835,6 +836,7 @@ def ensure_storage_ready() -> None:
 
 
 def toggle_favorite(track: Dict[str, Any]) -> None:
+    """Strictly updates favorites ONLY—never alters current_track, is_playing, or player_seq."""
     safe = normalize_track(track)
     if not safe:
         return
@@ -875,7 +877,7 @@ def get_most_listened_tracks(limit: int = 8) -> List[Dict[str, Any]]:
 
 
 # ----------------------------------------------------------------------------
-# Queue & Playback Controls (Continuous playback across all navigation)
+# Queue & Playback Controls
 # ----------------------------------------------------------------------------
 def ensure_recommendations(seed: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     ss = st.session_state
@@ -943,6 +945,7 @@ def start_track(track: Dict[str, Any], autoplay: bool = True, navigate: bool = T
     ss.is_playing = autoplay
     ss.recommendations = []
     ss.watch_tab = "UP NEXT"
+    ss.cached_current_payload = None
     ss.player_seq += 1
     if navigate:
         ss.page = "Song Page"
@@ -998,7 +1001,7 @@ def apply_player_sync() -> None:
 
 
 # ----------------------------------------------------------------------------
-# Full-Width Bottom Player Bar with Draggable Seek Slider + Faint Hover Timer
+# Full-Width Bottom Player Bar with Interactive Seek Slider + Faint Hover Timer
 # ----------------------------------------------------------------------------
 PLAYER_JS = r"""
 <script>
@@ -1015,97 +1018,117 @@ PLAYER_JS = r"""
   }
 
   function build() {
-    var pl = { v: 5, track: null, upcoming: [], seq: -1, sid: null, advancing: false, dragging: false };
+    var pl = { v: 6, track: null, upcoming: [], seq: -1, sid: null, advancing: false, dragging: false };
 
     var existing = D.getElementById("ytm-bottom-bar");
     if (existing) existing.remove();
+    var oldTip = D.getElementById("ytm-seek-tooltip");
+    if (oldTip) oldTip.remove();
 
     var bar = D.createElement("div");
     bar.id = "ytm-bottom-bar";
     bar.style.cssText =
-      "position:fixed;left:0;right:0;bottom:0;height:78px;z-index:999999;" +
-      "background:#181818;border-top:1px solid rgba(255,255,255,0.14);" +
-      "display:none;align-items:center;justify-content:space-between;" +
-      "padding:0 18px;font-family:Roboto,sans-serif;color:#fff;box-sizing:border-box;";
+      "position:fixed;left:0;right:0;bottom:0;height:82px;z-index:999999;" +
+      "background:#141414;border-top:1px solid rgba(255,255,255,0.16);" +
+      "display:none;flex-direction:column;justify-content:center;" +
+      "padding:6px 18px 8px 18px;font-family:Roboto,sans-serif;color:#fff;box-sizing:border-box;";
 
-    // 2. INTERACTIVE SEEK SLIDER + FAINT HOVER/DRAG TIMER TOOLTIP
-    var sliderContainer = D.createElement("div");
-    sliderContainer.style.cssText =
-      "position:absolute;top:-10px;left:0;right:0;height:20px;cursor:pointer;" +
-      "display:flex;align-items:center;z-index:10;touch-action:none;";
-
-    var trackBg = D.createElement("div");
-    trackBg.style.cssText =
-      "position:relative;width:100%;height:4px;background:rgba(255,255,255,0.22);" +
-      "transition:height 0.12s ease;";
-
-    var progFill = D.createElement("div");
-    progFill.style.cssText = "height:100%;width:0%;background:#ff0033;position:relative;";
-
-    var thumbKnob = D.createElement("div");
-    thumbKnob.style.cssText =
-      "position:absolute;right:-7px;top:50%;transform:translateY(-50%) scale(0.85);" +
-      "width:14px;height:14px;border-radius:50%;background:#ff0033;" +
-      "box-shadow:0 0 8px rgba(0,0,0,0.8);transition:transform 0.12s ease;";
-    progFill.appendChild(thumbKnob);
-    trackBg.appendChild(progFill);
-    sliderContainer.appendChild(trackBg);
-
-    // Faint floating timer tooltip while hovering or dragging slider
+    // Faint floating timer tooltip while moving/dragging slider
     var hoverTimer = D.createElement("div");
+    hoverTimer.id = "ytm-seek-tooltip";
     hoverTimer.style.cssText =
-      "position:fixed;bottom:84px;transform:translateX(-50%);" +
-      "background:rgba(20,20,20,0.78);backdrop-filter:blur(6px);" +
-      "border:1px solid rgba(255,255,255,0.18);color:rgba(255,255,255,0.82);" +
-      "font-size:11px;font-weight:500;padding:3px 8px;border-radius:4px;" +
-      "pointer-events:none;opacity:0;transition:opacity 0.12s ease;z-index:1000000;";
+      "position:fixed;bottom:88px;transform:translateX(-50%);" +
+      "background:rgba(15,15,15,0.72);backdrop-filter:blur(6px);" +
+      "border:1px solid rgba(255,255,255,0.22);color:rgba(255,255,255,0.78);" +
+      "font-size:11px;font-weight:500;padding:3px 9px;border-radius:999px;" +
+      "pointer-events:none;opacity:0;transition:opacity 0.1s ease;z-index:1000001;";
     hoverTimer.textContent = "0:00";
     D.body.appendChild(hoverTimer);
-    bar.appendChild(sliderContainer);
 
-    // Left: Transport controls + Time
+    // Top-edge full-width interactive seek bar
+    var topSeekWrap = D.createElement("div");
+    topSeekWrap.style.cssText =
+      "position:absolute;top:-7px;left:0;right:0;height:14px;cursor:pointer;" +
+      "display:flex;align-items:center;touch-action:none;";
+    var trackBg = D.createElement("div");
+    trackBg.style.cssText =
+      "position:relative;width:100%;height:4px;background:rgba(255,255,255,0.24);transition:height 0.12s ease;";
+    var progFill = D.createElement("div");
+    progFill.style.cssText = "height:100%;width:0%;background:#ff0033;position:relative;";
+    var thumbKnob = D.createElement("div");
+    thumbKnob.style.cssText =
+      "position:absolute;right:-7px;top:50%;transform:translateY(-50%);" +
+      "width:14px;height:14px;border-radius:50%;background:#ff0033;box-shadow:0 0 8px rgba(0,0,0,0.9);";
+    progFill.appendChild(thumbKnob);
+    trackBg.appendChild(progFill);
+    topSeekWrap.appendChild(trackBg);
+    bar.appendChild(topSeekWrap);
+
+    // Main horizontal row inside bottom bar
+    var mainRow = D.createElement("div");
+    mainRow.style.cssText =
+      "display:flex;align-items:center;justify-content:space-between;width:100%;gap:12px;";
+
+    // Left: Transport buttons + Time + Visible Range Slider
     var left = D.createElement("div");
-    left.style.cssText = "display:flex;align-items:center;gap:14px;min-width:190px;";
+    left.style.cssText = "display:flex;align-items:center;gap:10px;flex:1;min-width:0;";
+
     var prevBtn = D.createElement("button");
     prevBtn.textContent = "⏮";
     prevBtn.title = "Previous";
-    prevBtn.style.cssText = "background:none;border:none;color:#fff;font-size:18px;cursor:pointer;padding:4px;";
+    prevBtn.style.cssText = "background:none;border:none;color:#fff;font-size:17px;cursor:pointer;padding:4px;";
 
     var playBtn = D.createElement("button");
     playBtn.textContent = "▶";
     playBtn.title = "Play / Pause";
     playBtn.style.cssText =
-      "background:#fff;border:none;color:#030303;width:38px;height:38px;border-radius:50%;" +
-      "font-size:15px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;";
+      "background:#fff;border:none;color:#030303;width:36px;height:36px;border-radius:50%;" +
+      "font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;";
 
     var nextBtn = D.createElement("button");
     nextBtn.textContent = "⏭";
     nextBtn.title = "Next";
-    nextBtn.style.cssText = "background:none;border:none;color:#fff;font-size:18px;cursor:pointer;padding:4px;";
+    nextBtn.style.cssText = "background:none;border:none;color:#fff;font-size:17px;cursor:pointer;padding:4px;";
 
-    var timeLabel = D.createElement("span");
-    timeLabel.textContent = "0:00 / 0:00";
-    timeLabel.style.cssText = "font-size:12px;color:#bbbbbb;white-space:nowrap;";
+    var curTimeEl = D.createElement("span");
+    curTimeEl.textContent = "0:00";
+    curTimeEl.style.cssText = "font-size:11px;color:#cccccc;min-width:34px;text-align:right;font-variant-numeric:tabular-nums;";
+
+    var inlineSlider = D.createElement("input");
+    inlineSlider.type = "range";
+    inlineSlider.min = "0";
+    inlineSlider.max = "1000";
+    inlineSlider.step = "1";
+    inlineSlider.value = "0";
+    inlineSlider.title = "Drag to move song forward or backward";
+    inlineSlider.style.cssText =
+      "flex:1;max-width:240px;min-width:80px;height:4px;accent-color:#ff0033;cursor:pointer;";
+
+    var durTimeEl = D.createElement("span");
+    durTimeEl.textContent = "0:00";
+    durTimeEl.style.cssText = "font-size:11px;color:#aaaaaa;min-width:34px;font-variant-numeric:tabular-nums;";
 
     left.appendChild(prevBtn);
     left.appendChild(playBtn);
     left.appendChild(nextBtn);
-    left.appendChild(timeLabel);
+    left.appendChild(curTimeEl);
+    left.appendChild(inlineSlider);
+    left.appendChild(durTimeEl);
 
     // Center: Cover Art + Title + Artist
     var center = D.createElement("div");
     center.style.cssText =
-      "display:flex;align-items:center;gap:12px;max-width:44vw;min-width:0;overflow:hidden;";
+      "display:flex;align-items:center;gap:12px;max-width:36vw;min-width:0;overflow:hidden;";
     var cover = D.createElement("img");
-    cover.style.cssText = "width:46px;height:46px;border-radius:4px;object-fit:cover;flex-shrink:0;";
+    cover.style.cssText = "width:44px;height:44px;border-radius:4px;object-fit:cover;flex-shrink:0;";
     var meta = D.createElement("div");
     meta.style.cssText = "min-width:0;overflow:hidden;";
     var titleEl = D.createElement("div");
     titleEl.style.cssText =
-      "font-size:14px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+      "font-size:13.5px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
     var artistEl = D.createElement("div");
     artistEl.style.cssText =
-      "font-size:12px;color:#aaaaaa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+      "font-size:11.5px;color:#aaaaaa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
     meta.appendChild(titleEl);
     meta.appendChild(artistEl);
     center.appendChild(cover);
@@ -1113,7 +1136,7 @@ PLAYER_JS = r"""
 
     // Right: Volume Slider
     var right = D.createElement("div");
-    right.style.cssText = "display:flex;align-items:center;gap:8px;min-width:110px;justify-content:flex-end;";
+    right.style.cssText = "display:flex;align-items:center;gap:8px;min-width:105px;justify-content:flex-end;";
     var volIcon = D.createElement("span");
     volIcon.textContent = "🔊";
     volIcon.style.cssText = "font-size:14px;color:#aaaaaa;";
@@ -1123,13 +1146,14 @@ PLAYER_JS = r"""
     volSlider.max = "1";
     volSlider.step = "0.02";
     volSlider.value = "1";
-    volSlider.style.cssText = "width:78px;accent-color:#ffffff;cursor:pointer;";
+    volSlider.style.cssText = "width:74px;accent-color:#ffffff;cursor:pointer;";
     right.appendChild(volIcon);
     right.appendChild(volSlider);
 
-    bar.appendChild(left);
-    bar.appendChild(center);
-    bar.appendChild(right);
+    mainRow.appendChild(left);
+    mainRow.appendChild(center);
+    mainRow.appendChild(right);
+    bar.appendChild(mainRow);
     D.body.appendChild(bar);
 
     var audio = D.createElement("audio");
@@ -1142,49 +1166,84 @@ PLAYER_JS = r"""
       return (audio.duration && !isNaN(audio.duration)) ? audio.duration : 0;
     }
 
-    function updateTooltipFromClientX(clientX, applySeek) {
-      var rect = sliderContainer.getBoundingClientRect();
-      var ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    function syncVisualSeek(ratio, clientX, applyToAudio) {
+      var clampedRatio = Math.max(0, Math.min(1, ratio));
       var dur = getDuration();
-      var targetSec = ratio * dur;
-      var clampedX = Math.max(28, Math.min(P.innerWidth - 28, clientX));
-      hoverTimer.style.left = clampedX + "px";
-      hoverTimer.textContent = fmtTime(targetSec);
-      hoverTimer.style.opacity = "1";
-      if (applySeek && dur > 0) {
-        progFill.style.width = (ratio * 100) + "%";
-        timeLabel.textContent = fmtTime(targetSec) + " / " + fmtTime(dur);
+      var targetSec = clampedRatio * dur;
+      progFill.style.width = (clampedRatio * 100) + "%";
+      inlineSlider.value = String(Math.round(clampedRatio * 1000));
+      curTimeEl.textContent = fmtTime(targetSec);
+      if (dur > 0) durTimeEl.textContent = fmtTime(dur);
+
+      if (typeof clientX === "number") {
+        var clampedX = Math.max(30, Math.min(P.innerWidth - 30, clientX));
+        hoverTimer.style.left = clampedX + "px";
+        hoverTimer.textContent = fmtTime(targetSec);
+        hoverTimer.style.opacity = "1";
+      }
+      if (applyToAudio && dur > 0) {
         audio.currentTime = targetSec;
       }
     }
 
-    sliderContainer.addEventListener("pointerenter", function () {
-      trackBg.style.height = "6px";
-      thumbKnob.style.transform = "translateY(-50%) scale(1.1)";
-    });
-    sliderContainer.addEventListener("pointerleave", function () {
+    // Top bar pointer scrubbing
+    function handleTopBarPointer(e, apply) {
+      var rect = topSeekWrap.getBoundingClientRect();
+      var ratio = (e.clientX - rect.left) / rect.width;
+      syncVisualSeek(ratio, e.clientX, apply);
+    }
+
+    topSeekWrap.addEventListener("pointerenter", function () { trackBg.style.height = "6px"; });
+    topSeekWrap.addEventListener("pointerleave", function () {
       if (!pl.dragging) {
         trackBg.style.height = "4px";
-        thumbKnob.style.transform = "translateY(-50%) scale(0.85)";
         hoverTimer.style.opacity = "0";
       }
     });
-    sliderContainer.addEventListener("pointerdown", function (e) {
+    topSeekWrap.addEventListener("pointerdown", function (e) {
       pl.dragging = true;
-      sliderContainer.setPointerCapture(e.pointerId);
-      updateTooltipFromClientX(e.clientX, true);
+      topSeekWrap.setPointerCapture(e.pointerId);
+      handleTopBarPointer(e, true);
     });
-    sliderContainer.addEventListener("pointermove", function (e) {
-      updateTooltipFromClientX(e.clientX, pl.dragging);
+    topSeekWrap.addEventListener("pointermove", function (e) {
+      handleTopBarPointer(e, pl.dragging);
     });
-    sliderContainer.addEventListener("pointerup", function (e) {
+    topSeekWrap.addEventListener("pointerup", function (e) {
       if (pl.dragging) {
-        updateTooltipFromClientX(e.clientX, true);
+        handleTopBarPointer(e, true);
         pl.dragging = false;
         trackBg.style.height = "4px";
-        thumbKnob.style.transform = "translateY(-50%) scale(0.85)";
         hoverTimer.style.opacity = "0";
       }
+    });
+
+    // Inline range slider scrubbing with faint floating timer
+    inlineSlider.addEventListener("pointerdown", function () { pl.dragging = true; });
+    inlineSlider.addEventListener("input", function () {
+      var ratio = parseFloat(inlineSlider.value) / 1000;
+      var rect = inlineSlider.getBoundingClientRect();
+      var thumbX = rect.left + ratio * rect.width;
+      syncVisualSeek(ratio, thumbX, true);
+    });
+    inlineSlider.addEventListener("pointermove", function (e) {
+      var rect = inlineSlider.getBoundingClientRect();
+      var ratio = pl.dragging ? (parseFloat(inlineSlider.value) / 1000) : ((e.clientX - rect.left) / rect.width);
+      var clampedX = Math.max(30, Math.min(P.innerWidth - 30, e.clientX));
+      var dur = getDuration();
+      hoverTimer.style.left = clampedX + "px";
+      hoverTimer.textContent = fmtTime(Math.max(0, Math.min(1, ratio)) * dur);
+      hoverTimer.style.opacity = "1";
+    });
+    inlineSlider.addEventListener("pointerleave", function () {
+      if (!pl.dragging) hoverTimer.style.opacity = "0";
+    });
+    inlineSlider.addEventListener("pointerup", function () {
+      pl.dragging = false;
+      hoverTimer.style.opacity = "0";
+    });
+    inlineSlider.addEventListener("change", function () {
+      pl.dragging = false;
+      hoverTimer.style.opacity = "0";
     });
 
     function scrollTop() {
@@ -1231,6 +1290,10 @@ PLAYER_JS = r"""
       cover.src = t.thumb;
       titleEl.textContent = t.title;
       artistEl.textContent = t.artist;
+      durTimeEl.textContent = fmtTime(t.duration);
+      curTimeEl.textContent = "0:00";
+      inlineSlider.value = "0";
+      progFill.style.width = "0%";
       bar.style.display = "flex";
       audio.src = t.url;
       if (play) {
@@ -1281,9 +1344,11 @@ PLAYER_JS = r"""
       var t = pl.track;
       var dur = getDuration();
       if (dur > 0) {
-        var pct = Math.min(100, (audio.currentTime / dur) * 100);
-        progFill.style.width = pct + "%";
-        timeLabel.textContent = fmtTime(audio.currentTime) + " / " + fmtTime(dur);
+        var ratio = Math.min(1, audio.currentTime / dur);
+        progFill.style.width = (ratio * 100) + "%";
+        inlineSlider.value = String(Math.round(ratio * 1000));
+        curTimeEl.textContent = fmtTime(audio.currentTime);
+        durTimeEl.textContent = fmtTime(dur);
       }
       if (t && !pl.advancing && t.duration > 5 && audio.currentTime >= t.duration - 0.4) {
         advance();
@@ -1309,7 +1374,7 @@ PLAYER_JS = r"""
         }
         pl.upcoming = ups;
       }
-      // Only update audio transport when sequence increments (explicit user action)
+      // Strictly ignore reruns where p.seq === pl.seq (e.g. clicking Like or switching pages)
       if (p.seq > pl.seq) {
         pl.seq = p.seq;
         if (!p.playing) {
@@ -1333,7 +1398,7 @@ PLAYER_JS = r"""
   }
 
   var pl = P.__ytmPlayer;
-  if (!pl || pl.v !== 5) pl = build();
+  if (!pl || pl.v !== 6) pl = build();
   pl.sync(payload);
 })();
 </script>
@@ -1365,26 +1430,36 @@ def render_player() -> None:
     track = normalize_track(ss.current_track)
     base = {"sid": ss.sid, "seq": ss.player_seq, "playing": bool(ss.is_playing and track), "scroll": scroll}
 
-    # If paused/stopped, still pass seq so explicit pause stops audio, while normal page navigation leaves playing audio untouched
+    # If no new playback command was issued (e.g. user clicked Like or navigated tabs),
+    # do NOT re-resolve streams or interrupt the active audio element.
+    if ss.player_seq == ss.last_emitted_seq and not scroll:
+        return
+
+    ss.last_emitted_seq = ss.player_seq
+
     if not base["playing"]:
         emit_player_payload({**base, "current": None, "upcoming": None})
         return
 
-    try:
-        current = player_track(track)
-    except Exception as exc:
-        st.error(f"Could not extract audio stream: {exc}")
-        emit_player_payload({**base, "current": None, "upcoming": None})
-        return
-    if not current:
-        st.warning("Direct audio stream unavailable for this track.")
-        emit_player_payload({**base, "current": None, "upcoming": None})
-        return
+    if ss.cached_current_payload and ss.cached_current_payload.get("id") == track.get("id"):
+        current = ss.cached_current_payload
+    else:
+        try:
+            current = player_track(track)
+        except Exception as exc:
+            st.error(f"Could not extract audio stream: {exc}")
+            emit_player_payload({**base, "current": None, "upcoming": None})
+            return
+        if not current:
+            st.warning("Direct audio stream unavailable for this track.")
+            emit_player_payload({**base, "current": None, "upcoming": None})
+            return
+        ss.cached_current_payload = current
 
-    # 1) Start playback immediately before preloading next songs
+    # 1) Start playing immediately
     emit_player_payload({**base, "current": current, "upcoming": None})
 
-    # 2) Preload upcoming tracks in parallel so UI stays fast
+    # 2) Preload upcoming songs in parallel for continuous queue / lock-screen playback
     queue = upcoming_tracks(track, PRELOAD_NEXT)
     ss.upcoming_cache = queue
     upcoming: List[Dict[str, Any]] = []
@@ -1412,7 +1487,6 @@ def render_sidebar() -> None:
             unsafe_allow_html=True,
         )
 
-        # Navigation preserves ss.is_playing and ss.current_track without touching player_seq
         if st.button("⌂  Home", key="ytm_nav_home", use_container_width=True):
             ss.page = "Home"
             ss.last_query = ""
@@ -1694,7 +1768,6 @@ def render_song_watch_view() -> None:
                 stop_playback()
 
     with right_col:
-        # 4. CLICKABLE UP NEXT / RELATED TABS
         t_col1, t_col2 = st.columns(2)
         with t_col1:
             up_label = "● UP NEXT" if ss.watch_tab == "UP NEXT" else "UP NEXT"
