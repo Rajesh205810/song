@@ -20,7 +20,7 @@ HISTORY_FILE = BASE_DIR / "history.json"
 MAX_FAVORITES = 200
 MAX_HISTORY_ITEMS = 50
 SEARCH_LIMIT = 12
-RECOMMENDATION_LIMIT = 30
+RECOMMENDATION_LIMIT = 24
 PRELOAD_NEXT = 2
 
 _FALLBACK_SVG = (
@@ -68,7 +68,7 @@ YTM_CSS = """
         display: none !important;
     }
     header[data-testid="stHeader"] {
-        background: rgba(3, 3, 3, 0.94) !important;
+        background: rgba(3, 3, 3, 0.96) !important;
         backdrop-filter: blur(12px);
         border-bottom: 1px solid var(--ytm-border);
         height: 56px !important;
@@ -91,7 +91,7 @@ YTM_CSS = """
     }
 
     .block-container {
-        padding-top: 4.2rem !important;
+        padding-top: 4.5rem !important;
         padding-left: 2rem !important;
         padding-right: 2rem !important;
         padding-bottom: calc(var(--ytm-player-h) + 36px) !important;
@@ -116,37 +116,92 @@ YTM_CSS = """
         display: none !important;
     }
 
-    .ytm-brand {
+    /* Screenshot-inspired Top Bar Strip */
+    .yt-top-chrome {
         display: flex;
         align-items: center;
-        gap: 10px;
-        padding: 4px 8px 14px 8px;
-        user-select: none;
+        justify-content: space-between;
+        gap: 14px;
+        background: #09090b;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 14px;
+        padding: 8px 14px;
+        margin-bottom: 14px;
     }
-    .ytm-logo-circle {
+    .yt-brand-cluster {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+    }
+    .yt-red-badge {
         width: 28px;
-        height: 28px;
-        border-radius: 50%;
-        background: var(--ytm-red);
+        height: 20px;
+        background: #ff0033;
+        border-radius: 5px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        box-shadow: inset 0 0 0 2px #ffffff;
-        flex-shrink: 0;
     }
-    .ytm-logo-tri {
+    .yt-red-tri {
         width: 0;
         height: 0;
-        border-top: 5px solid transparent;
-        border-bottom: 5px solid transparent;
-        border-left: 9px solid #ffffff;
-        margin-left: 2px;
+        border-top: 4.5px solid transparent;
+        border-bottom: 4.5px solid transparent;
+        border-left: 8px solid #ffffff;
+        margin-left: 1px;
     }
-    .ytm-brand-text {
-        font-size: 1.28rem;
-        font-weight: 700;
-        letter-spacing: -0.5px;
+    .yt-wordmark {
+        font-size: 1.15rem;
+        font-weight: 800;
+        letter-spacing: -0.04em;
         color: #ffffff;
+    }
+    .yt-region-tag {
+        font-size: 0.68rem;
+        color: #aaaaaa;
+        align-self: flex-start;
+        font-weight: 500;
+    }
+    .yt-right-cluster {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+    }
+    .yt-icon-circle {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: #1c1c1e;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #ffffff;
+        font-size: 14px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .yt-create-pill {
+        background: #1c1c1e;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        color: #ffffff;
+        font-size: 0.84rem;
+        font-weight: 500;
+        padding: 6px 13px;
+        border-radius: 999px;
+        white-space: nowrap;
+    }
+    .yt-avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: #0b7a68;
+        color: #ffffff;
+        font-weight: 600;
+        font-size: 0.88rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
     }
 
     /* Full Black Search Bar with Silver Border */
@@ -155,7 +210,7 @@ YTM_CSS = """
         border: 1.5px solid #c0c0c0 !important;
         border-radius: 999px !important;
         padding: 5px 14px !important;
-        max-width: 680px;
+        max-width: 720px;
         box-shadow: 0 4px 18px rgba(0, 0, 0, 0.85) !important;
         transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
@@ -264,7 +319,6 @@ YTM_CSS = """
         margin-bottom: 8px;
     }
 
-    /* Clean Pill Buttons (no extra circle badges) */
     div.stButton > button, div.stFormSubmitButton > button {
         background-color: var(--ytm-pill) !important;
         color: #ffffff !important;
@@ -371,13 +425,9 @@ YTM_CSS = """
         text-overflow: ellipsis;
     }
 
-    @media (max-width: 1024px) {
-        .block-container {
-            padding-left: 1.1rem !important;
-            padding-right: 1.1rem !important;
-        }
-        .ytm-section-title {
-            font-size: 1.35rem;
+    @media (max-width: 900px) {
+        .yt-right-cluster {
+            display: none;
         }
     }
     @media (max-width: 768px) {
@@ -616,13 +666,13 @@ def save_json_list(file_path: Path, items: List[Dict[str, Any]]) -> None:
 
 
 # ----------------------------------------------------------------------------
-# yt-dlp helpers & Trending Nepali Loader
+# Fast yt-dlp helpers & Trending Nepali Loader
 # ----------------------------------------------------------------------------
 def _base_ydl_opts(cookies_path: Optional[str]) -> Dict[str, Any]:
     opts: Dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
-        "socket_timeout": 8,
+        "socket_timeout": 6,
         "retries": 1,
     }
     if cookies_path:
@@ -690,29 +740,6 @@ def get_similar_tracks(
     similar: List[Dict[str, Any]] = []
     seen_ids = {track_id} if track_id else set()
 
-    if track_id and not track_id.startswith("http") and not track_id.startswith("track_"):
-        opts = {
-            **_base_ydl_opts(get_cookies_path()),
-            "extract_flat": "in_playlist",
-            "skip_download": True,
-            "playlistend": limit + 8,
-        }
-        try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(
-                    f"https://www.youtube.com/watch?v={track_id}&list=RD{track_id}", download=False
-                )
-            entries = info.get("entries") if isinstance(info, dict) else []
-            for idx, raw in enumerate(entries or []):
-                item = normalize_track(raw, fallback_index=idx)
-                if item and item["id"] not in seen_ids and item.get("webpage_url"):
-                    seen_ids.add(item["id"])
-                    similar.append(item)
-                    if len(similar) >= limit:
-                        return similar
-        except Exception:
-            pass
-
     queries: List[str] = []
     if last_query.strip():
         queries.append(f"{last_query.strip()} songs")
@@ -724,12 +751,12 @@ def get_similar_tracks(
 
     def safe_search(q: str) -> List[Dict[str, Any]]:
         try:
-            return _yt_search(q, 12)
+            return _yt_search(q, 10)
         except Exception:
             return []
 
     if queries:
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(safe_search, queries))
         for batch in results:
             for item in batch:
@@ -765,19 +792,14 @@ def get_related_tracks(artist: str, title: str, exclude_id: str, limit: int = 12
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def resolve_stream(webpage_url: str) -> Optional[Dict[str, Any]]:
+def resolve_stream(webpage_url: str, cookies_path: Optional[str]) -> Optional[Dict[str, Any]]:
     if not webpage_url:
         return None
-    cookies_path = get_cookies_path()
     opts: Dict[str, Any] = {
         **_base_ydl_opts(cookies_path),
         "format": "bestaudio[ext=m4a]/bestaudio[acodec!=none]/bestaudio/best",
         "noplaylist": True,
     }
-    if not cookies_path:
-        # Avoid forcing android player client when unauthenticated to prevent PO-token bot blocks
-        opts["extractor_args"] = {"youtube": {"player_client": ["default", "web"]}}
-
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(webpage_url, download=False)
     if not isinstance(info, dict):
@@ -1011,7 +1033,7 @@ def apply_player_sync() -> None:
 
 
 # ----------------------------------------------------------------------------
-# Full-Width Bottom Player Bar with Interactive Seek Slider + Faint Hover Timer
+# Full-Width Bottom Player Bar with Working Scrubber + Faint Floating Timer
 # ----------------------------------------------------------------------------
 PLAYER_JS = r"""
 <script>
@@ -1020,7 +1042,7 @@ PLAYER_JS = r"""
   var payload = __PAYLOAD__;
 
   function fmtTime(sec) {
-    if (!sec || isNaN(sec) || sec < 0) return "0:00";
+    if (!sec || isNaN(sec) || !isFinite(sec) || sec < 0) return "0:00";
     var s = Math.floor(sec);
     var m = Math.floor(s / 60);
     var r = s % 60;
@@ -1028,7 +1050,7 @@ PLAYER_JS = r"""
   }
 
   function build() {
-    var pl = { v: 7, track: null, upcoming: [], seq: -1, sid: null, advancing: false, dragging: false };
+    var pl = { v: 8, track: null, upcoming: [], seq: -1, sid: null, advancing: false, dragging: false };
 
     var existing = D.getElementById("ytm-bottom-bar");
     if (existing) existing.remove();
@@ -1047,8 +1069,8 @@ PLAYER_JS = r"""
     hoverTimer.id = "ytm-seek-tooltip";
     hoverTimer.style.cssText =
       "position:fixed;bottom:88px;transform:translateX(-50%);" +
-      "background:rgba(15,15,15,0.72);backdrop-filter:blur(6px);" +
-      "border:1px solid rgba(255,255,255,0.22);color:rgba(255,255,255,0.78);" +
+      "background:rgba(15,15,15,0.74);backdrop-filter:blur(6px);" +
+      "border:1px solid rgba(255,255,255,0.22);color:rgba(255,255,255,0.82);" +
       "font-size:11px;font-weight:500;padding:3px 9px;border-radius:999px;" +
       "pointer-events:none;opacity:0;transition:opacity 0.1s ease;z-index:1000001;";
     hoverTimer.textContent = "0:00";
@@ -1056,7 +1078,7 @@ PLAYER_JS = r"""
 
     var topSeekWrap = D.createElement("div");
     topSeekWrap.style.cssText =
-      "position:absolute;top:-7px;left:0;right:0;height:14px;cursor:pointer;" +
+      "position:absolute;top:-8px;left:0;right:0;height:16px;cursor:pointer;" +
       "display:flex;align-items:center;touch-action:none;";
     var trackBg = D.createElement("div");
     trackBg.style.cssText =
@@ -1106,9 +1128,9 @@ PLAYER_JS = r"""
     inlineSlider.max = "1000";
     inlineSlider.step = "1";
     inlineSlider.value = "0";
-    inlineSlider.title = "Drag to move song forward or backward";
+    inlineSlider.title = "Slide to move forward or backward";
     inlineSlider.style.cssText =
-      "flex:1;max-width:240px;min-width:80px;height:4px;accent-color:#ff0033;cursor:pointer;";
+      "flex:1;max-width:260px;min-width:90px;height:6px;accent-color:#ff0033;cursor:pointer;";
 
     var durTimeEl = D.createElement("span");
     durTimeEl.textContent = "0:00";
@@ -1161,39 +1183,54 @@ PLAYER_JS = r"""
     D.body.appendChild(bar);
 
     var audio = D.createElement("audio");
-    audio.preload = "auto";
+    audio.preload = "metadata";
     audio.setAttribute("playsinline", "");
 
     function getDuration() {
+      if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration) && audio.duration > 0) {
+        return audio.duration;
+      }
       var t = pl.track;
-      if (t && t.duration > 0) return t.duration;
-      return (audio.duration && !isNaN(audio.duration)) ? audio.duration : 0;
+      if (t && t.duration && !isNaN(t.duration) && isFinite(t.duration) && t.duration > 0) {
+        return t.duration;
+      }
+      return 0;
     }
 
-    function syncVisualSeek(ratio, clientX, applyToAudio) {
-      var clampedRatio = Math.max(0, Math.min(1, ratio));
+    function seekToRatio(ratio, clientX) {
+      var clamped = Math.max(0, Math.min(1, ratio));
       var dur = getDuration();
-      var targetSec = clampedRatio * dur;
-      progFill.style.width = (clampedRatio * 100) + "%";
-      inlineSlider.value = String(Math.round(clampedRatio * 1000));
+      var targetSec = dur > 0 ? clamped * dur : 0;
+
+      progFill.style.width = (clamped * 100) + "%";
+      inlineSlider.value = String(Math.round(clamped * 1000));
       curTimeEl.textContent = fmtTime(targetSec);
       if (dur > 0) durTimeEl.textContent = fmtTime(dur);
 
       if (typeof clientX === "number") {
-        var clampedX = Math.max(30, Math.min(P.innerWidth - 30, clientX));
+        var clampedX = Math.max(32, Math.min(P.innerWidth - 32, clientX));
         hoverTimer.style.left = clampedX + "px";
         hoverTimer.textContent = fmtTime(targetSec);
         hoverTimer.style.opacity = "1";
       }
-      if (applyToAudio && dur > 0) {
-        audio.currentTime = targetSec;
+
+      if (dur > 0 && audio.readyState >= 1) {
+        try {
+          if (typeof audio.fastSeek === "function") {
+            audio.fastSeek(targetSec);
+          } else {
+            audio.currentTime = targetSec;
+          }
+        } catch (err) {
+          audio.currentTime = targetSec;
+        }
       }
     }
 
-    function handleTopBarPointer(e, apply) {
+    function handleTopSeek(e) {
       var rect = topSeekWrap.getBoundingClientRect();
-      var ratio = (e.clientX - rect.left) / rect.width;
-      syncVisualSeek(ratio, e.clientX, apply);
+      var ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
+      seekToRatio(ratio, e.clientX);
     }
 
     topSeekWrap.addEventListener("pointerenter", function () { trackBg.style.height = "6px"; });
@@ -1206,14 +1243,23 @@ PLAYER_JS = r"""
     topSeekWrap.addEventListener("pointerdown", function (e) {
       pl.dragging = true;
       topSeekWrap.setPointerCapture(e.pointerId);
-      handleTopBarPointer(e, true);
+      handleTopSeek(e);
     });
     topSeekWrap.addEventListener("pointermove", function (e) {
-      handleTopBarPointer(e, pl.dragging);
+      if (pl.dragging) {
+        handleTopSeek(e);
+      } else {
+        var rect = topSeekWrap.getBoundingClientRect();
+        var ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        var clampedX = Math.max(32, Math.min(P.innerWidth - 32, e.clientX));
+        hoverTimer.style.left = clampedX + "px";
+        hoverTimer.textContent = fmtTime(ratio * getDuration());
+        hoverTimer.style.opacity = "1";
+      }
     });
     topSeekWrap.addEventListener("pointerup", function (e) {
       if (pl.dragging) {
-        handleTopBarPointer(e, true);
+        handleTopSeek(e);
         pl.dragging = false;
         trackBg.style.height = "4px";
         hoverTimer.style.opacity = "0";
@@ -1224,16 +1270,18 @@ PLAYER_JS = r"""
     inlineSlider.addEventListener("input", function () {
       var ratio = parseFloat(inlineSlider.value) / 1000;
       var rect = inlineSlider.getBoundingClientRect();
-      var thumbX = rect.left + ratio * rect.width;
-      syncVisualSeek(ratio, thumbX, true);
+      var xPos = rect.left + ratio * rect.width;
+      seekToRatio(ratio, xPos);
     });
     inlineSlider.addEventListener("pointermove", function (e) {
       var rect = inlineSlider.getBoundingClientRect();
-      var ratio = pl.dragging ? (parseFloat(inlineSlider.value) / 1000) : ((e.clientX - rect.left) / rect.width);
-      var clampedX = Math.max(30, Math.min(P.innerWidth - 30, e.clientX));
-      var dur = getDuration();
+      var ratio = pl.dragging
+        ? (parseFloat(inlineSlider.value) / 1000)
+        : ((e.clientX - rect.left) / Math.max(1, rect.width));
+      var clamped = Math.max(0, Math.min(1, ratio));
+      var clampedX = Math.max(32, Math.min(P.innerWidth - 32, e.clientX));
       hoverTimer.style.left = clampedX + "px";
-      hoverTimer.textContent = fmtTime(Math.max(0, Math.min(1, ratio)) * dur);
+      hoverTimer.textContent = fmtTime(clamped * getDuration());
       hoverTimer.style.opacity = "1";
     });
     inlineSlider.addEventListener("pointerleave", function () {
@@ -1286,6 +1334,11 @@ PLAYER_JS = r"""
       } catch (e) {}
     }
 
+    function refreshDurationDisplay() {
+      var dur = getDuration();
+      if (dur > 0) durTimeEl.textContent = fmtTime(dur);
+    }
+
     function load(t, play) {
       pl.track = t;
       pl.advancing = false;
@@ -1298,6 +1351,7 @@ PLAYER_JS = r"""
       progFill.style.width = "0%";
       bar.style.display = "flex";
       audio.src = t.url;
+      audio.load();
       if (play) {
         var p = audio.play();
         if (p && p.catch) p.catch(function () {});
@@ -1338,6 +1392,8 @@ PLAYER_JS = r"""
     nextBtn.addEventListener("click", advance);
     volSlider.addEventListener("input", function () { audio.volume = parseFloat(volSlider.value); });
 
+    audio.addEventListener("loadedmetadata", refreshDurationDisplay);
+    audio.addEventListener("durationchange", refreshDurationDisplay);
     audio.addEventListener("play", function () { playBtn.textContent = "⏸"; });
     audio.addEventListener("pause", function () { playBtn.textContent = "▶"; });
     audio.addEventListener("ended", advance);
@@ -1399,7 +1455,7 @@ PLAYER_JS = r"""
   }
 
   var pl = P.__ytmPlayer;
-  if (!pl || pl.v !== 7) pl = build();
+  if (!pl || pl.v !== 8) pl = build();
   pl.sync(payload);
 })();
 </script>
@@ -1412,7 +1468,14 @@ def emit_player_payload(payload: Dict[str, Any]) -> None:
 
 
 def player_track(track: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    info = resolve_stream(track.get("webpage_url", ""))
+    tid = str(track.get("id") or "")
+    stream_cache = st.session_state.get("stream_url_cache")
+    if isinstance(stream_cache, dict) and tid in stream_cache:
+        info = stream_cache[tid]
+    else:
+        info = resolve_stream(track.get("webpage_url", ""), get_cookies_path())
+        if info and isinstance(stream_cache, dict):
+            stream_cache[tid] = info
     if not info:
         return None
     return {
@@ -1455,6 +1518,7 @@ def render_player() -> None:
             return
         ss.cached_current_payload = current
 
+    # Start playing right away before preloading upcoming songs
     emit_player_payload({**base, "current": current, "upcoming": None})
 
     queue = upcoming_tracks(track, PRELOAD_NEXT)
@@ -1469,15 +1533,38 @@ def render_player() -> None:
 
 
 # ----------------------------------------------------------------------------
-# YouTube Music UI Components
+# UI Components (Screenshot Header + YouTube Music Library/Watch/Home)
 # ----------------------------------------------------------------------------
+def render_screenshot_header_strip() -> None:
+    ss = st.session_state
+    liked_cnt = len(ss.favorites)
+    st.markdown(
+        f"""
+        <div class="yt-top-chrome">
+            <div class="yt-brand-cluster">
+                <span class="yt-red-badge"><span class="yt-red-tri"></span></span>
+                <span class="yt-wordmark">YouTube Music</span>
+                <span class="yt-region-tag">NP</span>
+            </div>
+            <div class="yt-right-cluster">
+                <span class="yt-icon-circle" title="Quick Mix">🎙</span>
+                <span class="yt-create-pill">+ Liked ({liked_cnt})</span>
+                <span class="yt-icon-circle" title="Updates">🔔</span>
+                <span class="yt-avatar">A</span>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def render_sidebar() -> None:
     ss = st.session_state
     with st.sidebar:
         st.markdown(
             """
             <div class="ytm-brand">
-                <span class="ytm-logo-circle"><span class="ytm-logo-tri"></span></span>
+                <span class="yt-red-badge"><span class="yt-red-tri"></span></span>
                 <span class="ytm-brand-text">Music</span>
             </div>
             """,
@@ -1525,17 +1612,18 @@ def render_sidebar() -> None:
 
 def render_top_search_bar() -> None:
     ss = st.session_state
+    render_screenshot_header_strip()
     with st.form("ytm_search_form", clear_on_submit=False):
         c_input, c_btn = st.columns([6, 1])
         with c_input:
             query = st.text_input(
                 "Search",
                 value=ss.last_query,
-                placeholder="Search songs, albums, artists, podcasts",
+                placeholder="검색 · Search songs, artists, Nepali hits",
                 label_visibility="collapsed",
             )
         with c_btn:
-            submitted = st.form_submit_button("Search", use_container_width=True)
+            submitted = st.form_submit_button("🔍", use_container_width=True)
 
     if submitted:
         ss.last_query = query.strip()
@@ -1643,7 +1731,6 @@ def render_home_view() -> None:
         render_ytm_grid(ss.search_results, key_prefix="ytm_search")
         return
 
-    # 1. FIRST ON STARTUP: Trending Nepali Songs
     st.markdown('<div class="ytm-section-eyebrow">CHARTS · NEPAL</div>', unsafe_allow_html=True)
     st.markdown('<div class="ytm-section-title">Trending Nepali Songs</div>', unsafe_allow_html=True)
     trending_nepali = get_trending_nepali_tracks(limit=8)
@@ -1651,7 +1738,6 @@ def render_home_view() -> None:
 
     st.markdown("<div style='height:22px;'></div>", unsafe_allow_html=True)
 
-    # 2. BELOW: User's Most Listened Songs
     st.markdown('<div class="ytm-section-eyebrow">ON REPEAT · YOUR TOP PLAYS</div>', unsafe_allow_html=True)
     st.markdown('<div class="ytm-section-title">Your Most Listened Songs</div>', unsafe_allow_html=True)
     most_listened = get_most_listened_tracks(limit=8)
@@ -1660,7 +1746,6 @@ def render_home_view() -> None:
     else:
         st.caption("Songs you play will automatically rank here by listen count.")
 
-    # 3. ON HOME PAGE: Liked Music / Favorites
     st.markdown("<div style='height:22px;'></div>", unsafe_allow_html=True)
     st.markdown('<div class="ytm-section-eyebrow">SAVED IN LIBRARY</div>', unsafe_allow_html=True)
     st.markdown('<div class="ytm-section-title">Liked Music</div>', unsafe_allow_html=True)
