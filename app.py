@@ -1,10 +1,10 @@
-from concurrent.futures import ThreadPoolExecutor
 import html
 import json
 import os
 import tempfile
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
@@ -18,9 +18,9 @@ BASE_DIR = Path(__file__).resolve().parent
 FAVORITES_FILE = BASE_DIR / "favorites.json"
 HISTORY_FILE = BASE_DIR / "history.json"
 MAX_FAVORITES = 200
-MAX_HISTORY_ITEMS = 50
+MAX_HISTORY_ITEMS = 24
 SEARCH_LIMIT = 12
-RECOMMENDATION_LIMIT = 24
+RECOMMENDATION_LIMIT = 30
 PRELOAD_NEXT = 2
 
 _FALLBACK_SVG = (
@@ -49,12 +49,11 @@ YTM_CSS = """
         --ytm-surface-hover: #212121;
         --ytm-pill: #212121;
         --ytm-pill-hover: #383838;
-        --ytm-border: rgba(255, 255, 255, 0.12);
-        --ytm-silver: #c0c0c0;
+        --ytm-border: rgba(255, 255, 255, 0.1);
         --ytm-text: #ffffff;
         --ytm-text-muted: #aaaaaa;
         --ytm-red: #ff0033;
-        --ytm-player-h: 84px;
+        --ytm-player-h: 72px;
     }
 
     html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"], section.main {
@@ -64,16 +63,18 @@ YTM_CSS = """
         scroll-behavior: smooth;
     }
 
+    /* Hide default Streamlit chrome while keeping sidebar toggle accessible */
     #MainMenu, footer, [data-testid="stDecoration"], [data-testid="stStatusWidget"] {
         display: none !important;
     }
     header[data-testid="stHeader"] {
-        background: rgba(3, 3, 3, 0.96) !important;
+        background: rgba(3, 3, 3, 0.92) !important;
         backdrop-filter: blur(12px);
         border-bottom: 1px solid var(--ytm-border);
         height: 56px !important;
     }
 
+    /* Left Navigation Rail (240px YTM exact) */
     section[data-testid="stSidebar"] {
         background-color: var(--ytm-rail) !important;
         border-right: 1px solid var(--ytm-border) !important;
@@ -86,12 +87,16 @@ YTM_CSS = """
     section[data-testid="stSidebar"] > div:first-child {
         padding: 0.75rem 0.75rem 5rem 0.75rem !important;
     }
+    section[data-testid="stSidebar"] * {
+        font-family: 'Roboto', sans-serif !important;
+    }
 
+    /* Main Content Canvas */
     .block-container {
-        padding-top: 4.5rem !important;
+        padding-top: 4.2rem !important;
         padding-left: 2rem !important;
         padding-right: 2rem !important;
-        padding-bottom: calc(var(--ytm-player-h) + 36px) !important;
+        padding-bottom: calc(var(--ytm-player-h) + 32px) !important;
         max-width: 100% !important;
     }
 
@@ -100,135 +105,80 @@ YTM_CSS = """
         font-family: 'Roboto', sans-serif !important;
     }
 
+    /* Invisible helper iframes & hidden sync button */
+    [data-testid="stElementContainer"]:has(iframe[height="0"]) {
+        position: absolute !important;
+        width: 0 !important;
+        height: 0 !important;
+        overflow: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        margin: 0 !important;
+    }
     .st-key-player_sync_btn {
         display: none !important;
     }
 
-    .yt-top-chrome {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 14px;
-        background: #09090b;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        border-radius: 14px;
-        padding: 8px 14px;
-        margin-bottom: 14px;
-    }
-    .yt-brand-cluster {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-shrink: 0;
-    }
-    .yt-red-badge {
-        width: 28px;
-        height: 20px;
-        background: #ff0033;
-        border-radius: 5px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-    }
-    .yt-red-tri {
-        width: 0;
-        height: 0;
-        border-top: 4.5px solid transparent;
-        border-bottom: 4.5px solid transparent;
-        border-left: 8px solid #ffffff;
-        margin-left: 1px;
-    }
-    .yt-wordmark {
-        font-size: 1.15rem;
-        font-weight: 800;
-        letter-spacing: -0.04em;
-        color: #ffffff;
-    }
-    .yt-region-tag {
-        font-size: 0.68rem;
-        color: #aaaaaa;
-        align-self: flex-start;
-        font-weight: 500;
-    }
-    .yt-right-cluster {
+    /* YTM Brand Header */
+    .ytm-brand {
         display: flex;
         align-items: center;
         gap: 10px;
+        padding: 4px 8px 14px 8px;
+        user-select: none;
+    }
+    .ytm-logo-circle {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--ytm-red);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: inset 0 0 0 2px #ffffff;
         flex-shrink: 0;
     }
-    .yt-icon-circle {
-        width: 34px;
-        height: 34px;
-        border-radius: 50%;
-        background: #1c1c1e;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        color: #ffffff;
-        font-size: 14px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
+    .ytm-logo-tri {
+        width: 0;
+        height: 0;
+        border-top: 5px solid transparent;
+        border-bottom: 5px solid transparent;
+        border-left: 9px solid #ffffff;
+        margin-left: 2px;
     }
-    .yt-create-pill {
-        background: #1c1c1e;
-        border: 1px solid rgba(255, 255, 255, 0.16);
+    .ytm-brand-text {
+        font-size: 1.28rem;
+        font-weight: 700;
+        letter-spacing: -0.5px;
         color: #ffffff;
-        font-size: 0.84rem;
-        font-weight: 500;
-        padding: 6px 13px;
-        border-radius: 999px;
-        white-space: nowrap;
-    }
-    .yt-avatar {
-        width: 32px;
-        height: 32px;
-        border-radius: 50%;
-        background: #0b7a68;
-        color: #ffffff;
-        font-weight: 600;
-        font-size: 0.88rem;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
     }
 
+    /* Search Pill (YTM 480px centered style) */
     [data-testid="stForm"] {
-        background-color: #000000 !important;
-        border: 1.5px solid #c0c0c0 !important;
-        border-radius: 999px !important;
-        padding: 5px 14px !important;
-        max-width: 720px;
-        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.85) !important;
+        background: var(--ytm-pill) !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        border-radius: 8px !important;
+        padding: 4px 10px !important;
+        max-width: 680px;
+        transition: background 0.15s ease, border-color 0.15s ease;
     }
     [data-testid="stForm"]:focus-within {
-        border-color: #e5e5e5 !important;
-        box-shadow: 0 0 0 2px rgba(192, 192, 192, 0.35) !important;
+        background: #030303 !important;
+        border-color: rgba(255, 255, 255, 0.35) !important;
     }
-    [data-testid="stForm"] [data-testid="stHorizontalBlock"],
-    [data-testid="stForm"] [data-testid="column"],
-    [data-testid="stTextInput"],
-    [data-testid="stTextInput"] > div,
-    [data-testid="stTextInput"] [data-baseweb="input"],
-    [data-testid="stTextInput"] [data-baseweb="base-input"] {
-        background-color: #000000 !important;
-        border: none !important;
-        box-shadow: none !important;
-    }
-    [data-testid="stTextInput"] input,
     input[type="text"] {
-        background-color: #000000 !important;
+        background-color: transparent !important;
         color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-        caret-color: #ffffff !important;
         border: none !important;
         box-shadow: none !important;
-        font-size: 0.96rem !important;
-        padding: 0.42rem 0.6rem !important;
+        font-size: 0.95rem !important;
+        padding: 0.35rem 0.5rem !important;
     }
-    [data-testid="stTextInput"] input::placeholder {
-        color: #9a9aa0 !important;
-        -webkit-text-fill-color: #9a9aa0 !important;
+    input[type="text"]::placeholder {
+        color: var(--ytm-text-muted) !important;
     }
 
+    /* Section Headers (YTM bold tight tracking) */
     .ytm-section-eyebrow {
         font-size: 0.75rem;
         font-weight: 500;
@@ -246,10 +196,12 @@ YTM_CSS = """
         line-height: 1.2;
     }
 
+    /* YTM Square Media Cards */
     .ytm-card {
         background: transparent;
         border-radius: 6px;
         padding: 0 0 12px 0;
+        transition: transform 0.18s ease;
     }
     .ytm-thumb-wrap {
         position: relative;
@@ -265,11 +217,17 @@ YTM_CSS = """
         height: 100%;
         object-fit: cover;
         display: block;
+        transition: filter 0.2s ease, transform 0.25s ease;
+    }
+    .ytm-card:hover .ytm-thumb-wrap img {
+        filter: brightness(0.72);
+        transform: scale(1.02);
     }
     .ytm-card-title {
         font-size: 0.94rem;
         font-weight: 500;
         color: #ffffff !important;
+        line-height: 1.3;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -277,31 +235,43 @@ YTM_CSS = """
     }
     .ytm-card-sub {
         font-size: 0.84rem;
+        font-weight: 400;
         color: var(--ytm-text-muted) !important;
+        line-height: 1.3;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
         margin-bottom: 8px;
     }
 
+    /* YTM Pill Buttons */
     div.stButton > button, div.stFormSubmitButton > button {
         background-color: var(--ytm-pill) !important;
         color: #ffffff !important;
-        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        border: 1px solid rgba(255, 255, 255, 0.12) !important;
         border-radius: 999px !important;
         font-weight: 500 !important;
         font-size: 0.82rem !important;
         padding: 0.28rem 0.85rem !important;
         min-height: 2rem !important;
+        transition: background-color 0.15s ease, border-color 0.15s ease !important;
     }
     div.stButton > button:hover, div.stFormSubmitButton > button:hover {
         background-color: var(--ytm-pill-hover) !important;
+        border-color: rgba(255, 255, 255, 0.25) !important;
+        color: #ffffff !important;
     }
     div.stFormSubmitButton > button {
-        background-color: #000000 !important;
-        border: 1px solid #c0c0c0 !important;
+        background-color: #ffffff !important;
+        color: #030303 !important;
+        font-weight: 600 !important;
+    }
+    div.stFormSubmitButton > button:hover {
+        background-color: #e5e5e5 !important;
+        color: #030303 !important;
     }
 
+    /* Sidebar Navigation Items (YTM flat row style) */
     section[data-testid="stSidebar"] div.stButton > button {
         background-color: transparent !important;
         border: none !important;
@@ -309,12 +279,15 @@ YTM_CSS = """
         justify-content: flex-start !important;
         text-align: left !important;
         font-size: 0.92rem !important;
+        font-weight: 500 !important;
         padding: 0.52rem 0.75rem !important;
+        color: #ffffff !important;
     }
     section[data-testid="stSidebar"] div.stButton > button:hover {
         background-color: var(--ytm-surface-hover) !important;
     }
 
+    /* Watch / Song Page Split Layout */
     .ytm-watch-art {
         max-width: 360px;
         margin: 0 auto;
@@ -330,7 +303,9 @@ YTM_CSS = """
     .ytm-watch-title {
         font-size: 1.45rem;
         font-weight: 700;
+        color: #ffffff !important;
         margin-top: 16px;
+        line-height: 1.25;
     }
     .ytm-watch-artist {
         font-size: 0.95rem;
@@ -338,7 +313,27 @@ YTM_CSS = """
         margin-top: 4px;
         margin-bottom: 14px;
     }
+    .ytm-queue-header {
+        border-bottom: 1px solid var(--ytm-border);
+        padding-bottom: 10px;
+        margin-bottom: 10px;
+        display: flex;
+        gap: 24px;
+        font-size: 0.84rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+    }
+    .ytm-tab-active {
+        color: #ffffff !important;
+        border-bottom: 2px solid #ffffff;
+        padding-bottom: 8px;
+    }
+    .ytm-tab-muted {
+        color: var(--ytm-text-muted) !important;
+    }
 
+    /* Queue Row */
     .ytm-queue-row {
         display: flex;
         align-items: center;
@@ -348,7 +343,7 @@ YTM_CSS = """
         border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     }
     .ytm-queue-row.active {
-        background: rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.1);
     }
     .ytm-queue-thumb {
         width: 44px;
@@ -364,6 +359,7 @@ YTM_CSS = """
     .ytm-queue-title {
         font-size: 0.9rem;
         font-weight: 500;
+        color: #ffffff !important;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -376,15 +372,28 @@ YTM_CSS = """
         text-overflow: ellipsis;
     }
 
-    @media (max-width: 900px) {
-        .yt-right-cluster { display: none; }
+    /* Responsive Breakpoints */
+    @media (max-width: 1024px) {
+        .block-container {
+            padding-left: 1.1rem !important;
+            padding-right: 1.1rem !important;
+        }
+        .ytm-section-title {
+            font-size: 1.35rem;
+        }
     }
     @media (max-width: 768px) {
         .block-container {
             padding-top: 3.6rem !important;
             padding-left: 0.75rem !important;
             padding-right: 0.75rem !important;
-            padding-bottom: 106px !important;
+            padding-bottom: 92px !important;
+        }
+        .ytm-watch-art {
+            max-width: 240px;
+        }
+        .ytm-watch-title {
+            font-size: 1.15rem;
         }
     }
 </style>
@@ -392,6 +401,10 @@ YTM_CSS = """
 st.markdown(YTM_CSS, unsafe_allow_html=True)
 
 
+# ----------------------------------------------------------------------------
+# Persistence (Atomic local JSON + merge-only GitHub Gist)
+# Favorites are preserved permanently until explicitly unliked by the user.
+# ----------------------------------------------------------------------------
 def get_gist_config() -> tuple:
     try:
         token = st.secrets.get("GITHUB_TOKEN")
@@ -401,20 +414,6 @@ def get_gist_config() -> tuple:
     if token and gist_id:
         return str(token).strip(), str(gist_id).strip()
     return None, None
-
-
-def get_cookies_path() -> Optional[str]:
-    env_path = os.environ.get("YTDLP_COOKIES_FILE", "").strip()
-    if env_path and Path(env_path).is_file():
-        return env_path
-    try:
-        secret_path = str(st.secrets.get("YTDLP_COOKIES_FILE") or "").strip()
-        if secret_path and Path(secret_path).is_file():
-            return secret_path
-    except Exception:
-        pass
-    default_cookies = BASE_DIR / "cookies.txt"
-    return str(default_cookies) if default_cookies.is_file() else None
 
 
 def _gist_headers(token: str, with_body: bool = False) -> Dict[str, str]:
@@ -434,7 +433,7 @@ def fetch_gist_files() -> Optional[Dict[str, Any]]:
         return None
     req = Request(f"https://api.github.com/gists/{gist_id}", headers=_gist_headers(token), method="GET")
     try:
-        with urlopen(req, timeout=8) as resp:
+        with urlopen(req, timeout=10) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
         files = payload.get("files")
         return files if isinstance(files, dict) else None
@@ -443,6 +442,8 @@ def fetch_gist_files() -> Optional[Dict[str, Any]]:
 
 
 class GistWriter:
+    """Background, latest-wins Gist writer so saving never blocks the UI."""
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._pending: Dict[str, str] = {}
@@ -472,7 +473,7 @@ class GistWriter:
                     headers=_gist_headers(token, with_body=True),
                     method="PATCH",
                 )
-                with urlopen(req, timeout=12) as resp:
+                with urlopen(req, timeout=15) as resp:
                     resp.read()
             except Exception as exc:
                 self.last_error = f"Could not sync {name} to Gist: {exc}"
@@ -516,10 +517,6 @@ def normalize_track(entry: Any, fallback_index: int = 0) -> Optional[Dict[str, A
         duration = float(entry.get("duration") or 0.0)
     except (TypeError, ValueError):
         duration = 0.0
-    try:
-        play_count = int(entry.get("play_count") or 1)
-    except (TypeError, ValueError):
-        play_count = 1
     return {
         "id": str(video_id or url or f"track_{fallback_index}"),
         "title": str(entry.get("title") or entry.get("name") or "Untitled Track"),
@@ -529,7 +526,6 @@ def normalize_track(entry: Any, fallback_index: int = 0) -> Optional[Dict[str, A
         "duration": duration,
         "thumbnail": pick_thumbnail(entry),
         "webpage_url": str(url or ""),
-        "play_count": max(1, play_count),
     }
 
 
@@ -549,20 +545,8 @@ def parse_track_list(raw_data: Any, max_items: Optional[int] = None) -> List[Dic
 
 
 def merge_unique(primary: List[Dict[str, Any]], secondary: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    by_id: Dict[str, Dict[str, Any]] = {}
-    ordered_ids: List[str] = []
-    for item in primary + secondary:
-        tid = str(item.get("id") or "")
-        if not tid:
-            continue
-        if tid not in by_id:
-            by_id[tid] = dict(item)
-            ordered_ids.append(tid)
-        else:
-            existing_count = int(by_id[tid].get("play_count") or 1)
-            incoming_count = int(item.get("play_count") or 1)
-            by_id[tid]["play_count"] = max(existing_count, incoming_count)
-    return [by_id[tid] for tid in ordered_ids]
+    seen = {t.get("id") for t in primary}
+    return primary + [t for t in secondary if t.get("id") not in seen]
 
 
 def load_json_list(
@@ -570,6 +554,7 @@ def load_json_list(
 ) -> List[Dict[str, Any]]:
     gist_items: List[Dict[str, Any]] = []
     local_items: List[Dict[str, Any]] = []
+
     if gist_files and file_path.name in gist_files:
         file_obj = gist_files[file_path.name]
         raw = file_obj.get("content") if isinstance(file_obj, dict) else None
@@ -578,12 +563,14 @@ def load_json_list(
                 gist_items = parse_track_list(json.loads(raw), max_items=max_items)
             except json.JSONDecodeError:
                 pass
+
     if file_path.exists():
         try:
             with file_path.open("r", encoding="utf-8") as f:
                 local_items = parse_track_list(json.load(f), max_items=max_items)
         except (json.JSONDecodeError, OSError):
             pass
+
     merged = merge_unique(gist_items, local_items)
     return merged[:max_items] if max_items else merged
 
@@ -602,25 +589,16 @@ def save_json_list(file_path: Path, items: List[Dict[str, Any]]) -> None:
         get_gist_writer().submit(token, gist_id, file_path.name, serialized)
 
 
-def _base_ydl_opts(cookies_path: Optional[str]) -> Dict[str, Any]:
-    opts: Dict[str, Any] = {
-        "quiet": True,
-        "no_warnings": True,
-        "socket_timeout": 6,
-        "retries": 1,
-        "nocheckcertificate": True,
-    }
-    if cookies_path:
-        opts["cookiefile"] = cookies_path
-    return opts
-
-
+# ----------------------------------------------------------------------------
+# yt-dlp helpers
+# ----------------------------------------------------------------------------
 def _yt_search(query: str, limit: int) -> List[Dict[str, Any]]:
     clean_query = query.strip()
     if not clean_query:
         return []
     opts = {
-        **_base_ydl_opts(get_cookies_path()),
+        "quiet": True,
+        "no_warnings": True,
         "extract_flat": "in_playlist",
         "skip_download": True,
     }
@@ -640,30 +618,6 @@ def search_tracks(query: str, limit: int = SEARCH_LIMIT) -> List[Dict[str, Any]]
     return _yt_search(query, limit)
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
-def get_trending_nepali_tracks(limit: int = 8) -> List[Dict[str, Any]]:
-    seed_queries = [
-        "trending nepali songs 2026 official",
-        "top nepali pop songs 2026",
-    ]
-    collected: List[Dict[str, Any]] = []
-    seen_ids = set()
-    for q in seed_queries:
-        try:
-            results = _yt_search(q, limit=8)
-        except Exception:
-            results = []
-        for item in results:
-            if item.get("duration", 0) > 660:
-                continue
-            if item["id"] not in seen_ids:
-                seen_ids.add(item["id"])
-                collected.append(item)
-                if len(collected) >= limit:
-                    return collected
-    return collected[:limit]
-
-
 @st.cache_data(ttl=900, show_spinner=False)
 def get_similar_tracks(
     track_id: str,
@@ -674,6 +628,31 @@ def get_similar_tracks(
 ) -> List[Dict[str, Any]]:
     similar: List[Dict[str, Any]] = []
     seen_ids = {track_id} if track_id else set()
+
+    if track_id and not track_id.startswith("http") and not track_id.startswith("track_"):
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+            "playlistend": limit + 10,
+        }
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(
+                    f"https://www.youtube.com/watch?v={track_id}&list=RD{track_id}", download=False
+                )
+            entries = info.get("entries") if isinstance(info, dict) else []
+            for idx, raw in enumerate(entries or []):
+                item = normalize_track(raw, fallback_index=idx)
+                if item and item["id"] not in seen_ids and item.get("webpage_url"):
+                    seen_ids.add(item["id"])
+                    similar.append(item)
+                    if len(similar) >= limit:
+                        return similar
+        except Exception:
+            pass
+
     queries: List[str] = []
     if last_query.strip():
         queries.append(f"{last_query.strip()} songs")
@@ -682,15 +661,16 @@ def get_similar_tracks(
         queries.append(f"songs like {artist}")
     if title and title != "Untitled Track":
         queries.append(f"{title} similar songs")
+        queries.append(f"{artist} {title} mix".strip())
 
     def safe_search(q: str) -> List[Dict[str, Any]]:
         try:
-            return _yt_search(q, 10)
+            return _yt_search(q, 14)
         except Exception:
             return []
 
     if queries:
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(safe_search, queries))
         for batch in results:
             for item in batch:
@@ -703,91 +683,43 @@ def get_similar_tracks(
 
 
 @st.cache_data(ttl=1200, show_spinner=False)
-def get_related_tracks(artist: str, title: str, exclude_id: str, limit: int = 12) -> List[Dict[str, Any]]:
-    queries = []
-    if artist and artist != "Unknown Artist":
-        queries.append(f"{artist} official audio")
-        queries.append(f"artists similar to {artist}")
-    if title and title != "Untitled Track":
-        queries.append(f"{title} acoustic or remix")
-
-    collected: List[Dict[str, Any]] = []
-    seen = {exclude_id}
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        batches = list(pool.map(lambda q: _yt_search(q, 8), queries))
-    for batch in batches:
-        for item in batch:
-            if item["id"] not in seen:
-                seen.add(item["id"])
-                collected.append(item)
-                if len(collected) >= limit:
-                    return collected
-    return collected[:limit]
-
-
-@st.cache_data(ttl=900, show_spinner=False)
-def resolve_stream(webpage_url: str, cookies_path: Optional[str]) -> Optional[Dict[str, Any]]:
+def resolve_stream(webpage_url: str) -> Optional[Dict[str, Any]]:
     if not webpage_url:
         return None
-
-    format_selectors = [
-        "bestaudio[ext=m4a]/bestaudio[acodec!=none]",
-        "best[acodec!=none]/best",
-    ]
-    client_attempts = [
-        ["web", "web_safari", "android"],
-        ["tv_embedded", "ios", "mweb"],
-    ]
-
-    last_err = ""
-    for clients in client_attempts:
-        for fmt_selector in format_selectors:
-            opts: Dict[str, Any] = {
-                **_base_ydl_opts(cookies_path),
-                "format": fmt_selector,
-                "noplaylist": True,
-                "extractor_args": {"youtube": {"player_client": clients}},
-            }
-            try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(webpage_url, download=False)
-                if not isinstance(info, dict):
-                    continue
-
-                url = info.get("url")
-                chosen_fmt = info
-                if not url:
-                    for fmt in reversed(info.get("formats") or []):
-                        if isinstance(fmt, dict) and fmt.get("url") and fmt.get("acodec") != "none":
-                            url = fmt["url"]
-                            chosen_fmt = fmt
-                            break
-
-                if url:
-                    try:
-                        duration = float(info.get("duration") or 0.0)
-                    except (TypeError, ValueError):
-                        duration = 0.0
-                    return {
-                        "url": str(url),
-                        "duration": duration,
-                        "ext": str(chosen_fmt.get("ext") or "audio"),
-                        "acodec": str(chosen_fmt.get("acodec") or "audio"),
-                        "error": "",
-                    }
-            except Exception as exc:
-                last_err = str(exc)
-
-    return {"error": last_err or "No playable audio stream returned by yt-dlp."}
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "noplaylist": True,
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(webpage_url, download=False)
+    if not isinstance(info, dict):
+        return None
+    url = info.get("url")
+    if not url:
+        for fmt in reversed(info.get("formats") or []):
+            if isinstance(fmt, dict) and fmt.get("url") and fmt.get("acodec") != "none":
+                url = fmt["url"]
+                break
+    if not url:
+        return None
+    try:
+        duration = float(info.get("duration") or 0.0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    return {"url": str(url), "duration": duration}
 
 
+# ----------------------------------------------------------------------------
+# Session state
+# ----------------------------------------------------------------------------
 def init_state() -> None:
     ss = st.session_state
     if "sid" in ss:
         return
     ss.sid = uuid.uuid4().hex
-    ss.page = "Home"
-    ss.watch_tab = "UP NEXT"
+    ss.page = "Home"  # "Home" | "Explore" | "Library" | "Song Page"
     ss.mood_filter = "All"
 
     configured = bool(get_gist_config()[0])
@@ -797,20 +729,17 @@ def init_state() -> None:
     ss.history = load_json_list(HISTORY_FILE, gist_files, max_items=MAX_HISTORY_ITEMS)
 
     ss.recommendations = []
-    ss.related_cache = {}
     ss.search_results = []
     ss.last_query = ""
     ss.current_track = ss.history[0] if ss.history else None
     ss.is_playing = False
     ss.player_seq = 0
-    ss.last_emitted_seq = -1
-    ss.cached_current_payload = None
-    ss.stream_url_cache = {}
     ss.scroll_top = False
     ss.upcoming_cache = []
 
 
 def ensure_storage_ready() -> None:
+    """Retry Gist if initially offline and MERGE (never overwrite) favorites."""
     ss = st.session_state
     if ss.gist_ready or not get_gist_config()[0]:
         return
@@ -846,33 +775,27 @@ def record_history(track: Dict[str, Any]) -> None:
     if not safe:
         return
     history = st.session_state.history
-    existing = next((t for t in history if t.get("id") == safe["id"]), None)
-    if existing:
-        safe["play_count"] = int(existing.get("play_count") or 1) + 1
-    else:
-        safe["play_count"] = 1
+    if history and history[0].get("id") == safe["id"]:
+        return
     updated = ([safe] + [t for t in history if t.get("id") != safe["id"]])[:MAX_HISTORY_ITEMS]
     st.session_state.history = updated
     save_json_list(HISTORY_FILE, updated)
 
 
-def get_most_listened_tracks(limit: int = 8) -> List[Dict[str, Any]]:
-    history = st.session_state.history
-    if not history:
-        return []
-    return sorted(history, key=lambda t: int(t.get("play_count") or 1), reverse=True)[:limit]
-
-
+# ----------------------------------------------------------------------------
+# Queue & Playback Controls
+# ----------------------------------------------------------------------------
 def ensure_recommendations(seed: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     ss = st.session_state
     if not ss.recommendations and seed:
-        ss.recommendations = get_similar_tracks(
-            track_id=seed.get("id", ""),
-            title=seed.get("title", ""),
-            artist=seed.get("artist", ""),
-            last_query=ss.last_query,
-            limit=RECOMMENDATION_LIMIT,
-        )
+        with st.spinner("Loading Up Next queue..."):
+            ss.recommendations = get_similar_tracks(
+                track_id=seed.get("id", ""),
+                title=seed.get("title", ""),
+                artist=seed.get("artist", ""),
+                last_query=ss.last_query,
+                limit=RECOMMENDATION_LIMIT,
+            )
     return ss.recommendations
 
 
@@ -928,8 +851,6 @@ def start_track(track: Dict[str, Any], autoplay: bool = True, navigate: bool = T
     ss.current_track = clean
     ss.is_playing = autoplay
     ss.recommendations = []
-    ss.watch_tab = "UP NEXT"
-    ss.cached_current_payload = None
     ss.player_seq += 1
     if navigate:
         ss.page = "Song Page"
@@ -967,12 +888,10 @@ def apply_player_sync() -> None:
     if np_id in ("__next__", "__prev__"):
         step_track(1 if np_id == "__next__" else -1, rerun=False, navigate=False)
         return
-    if np_id == "__pause__":
-        ss.is_playing = False
-        return
-    if np_id == "__play__":
+    if np_id == "__toggle__":
         if ss.current_track:
-            ss.is_playing = True
+            ss.is_playing = not ss.is_playing
+            ss.player_seq += 1
         return
     track = find_known_track(np_id)
     if track:
@@ -984,403 +903,9 @@ def apply_player_sync() -> None:
         record_history(track)
 
 
-def render_screenshot_header_strip() -> None:
-    ss = st.session_state
-    liked_cnt = len(ss.favorites)
-    st.markdown(
-        f"""
-        <div class="yt-top-chrome">
-            <div class="yt-brand-cluster">
-                <span class="yt-red-badge"><span class="yt-red-tri"></span></span>
-                <span class="yt-wordmark">YouTube Music</span>
-                <span class="yt-region-tag">NP</span>
-            </div>
-            <div class="yt-right-cluster">
-                <span class="yt-icon-circle" title="Quick Mix">🎙</span>
-                <span class="yt-create-pill">+ Liked ({liked_cnt})</span>
-                <span class="yt-icon-circle" title="Updates">🔔</span>
-                <span class="yt-avatar">A</span>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def render_sidebar() -> None:
-    ss = st.session_state
-    with st.sidebar:
-        st.markdown(
-            """
-            <div style="display:flex;align-items:center;gap:8px;padding:4px 8px 14px 8px;">
-                <span class="yt-red-badge"><span class="yt-red-tri"></span></span>
-                <span class="yt-wordmark">Music</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        if st.button("Home", key="ytm_nav_home", use_container_width=True):
-            ss.page = "Home"
-            ss.last_query = ""
-            ss.mood_filter = "All"
-            st.rerun()
-
-        if st.button("Explore", key="ytm_nav_explore", use_container_width=True):
-            ss.page = "Explore"
-            st.rerun()
-
-        if st.button(f"Library ({len(ss.favorites)})", key="ytm_nav_library", use_container_width=True):
-            ss.page = "Library"
-            st.rerun()
-
-        if ss.current_track:
-            status_label = "Now Playing" if ss.is_playing else "Paused Track"
-            if st.button(status_label, key="ytm_nav_watch", use_container_width=True):
-                ss.page = "Song Page"
-                st.rerun()
-
-        st.markdown("<hr style='border-color:rgba(255,255,255,0.1);margin:10px 0;'>", unsafe_allow_html=True)
-
-        if st.button(
-            f"Liked Music · {len(ss.favorites)} songs",
-            key="ytm_nav_liked_playlist",
-            use_container_width=True,
-        ):
-            ss.page = "Library"
-            st.rerun()
-
-        if ss.favorites:
-            if st.button("Play Liked Music", key="ytm_play_liked", use_container_width=True):
-                open_song_page(ss.favorites[0], autoplay=True)
-
-        gist_err = get_gist_writer().last_error
-        if gist_err:
-            st.caption(f"Sync warning: {gist_err}")
-
-
-def render_top_search_bar() -> None:
-    ss = st.session_state
-    render_screenshot_header_strip()
-    with st.form("ytm_search_form", clear_on_submit=False):
-        c_input, c_btn = st.columns([6, 1])
-        with c_input:
-            query = st.text_input(
-                "Search",
-                value=ss.last_query,
-                placeholder="검색 · Search songs, artists, Nepali hits",
-                label_visibility="collapsed",
-            )
-        with c_btn:
-            submitted = st.form_submit_button("🔍", use_container_width=True)
-
-    if submitted:
-        ss.last_query = query.strip()
-        ss.page = "Home"
-        if ss.last_query:
-            with st.spinner(f'Searching "{ss.last_query}"...'):
-                try:
-                    ss.search_results = search_tracks(ss.last_query, limit=SEARCH_LIMIT)
-                except Exception as exc:
-                    st.error(f"Search failed: {exc}")
-                    ss.search_results = []
-        else:
-            ss.search_results = []
-
-
-def render_mood_chips() -> None:
-    ss = st.session_state
-    moods = ["All", "Nepali Hits", "Energize", "Relax", "Workout", "Focus"]
-    cols = st.columns(len(moods))
-    for col, mood in zip(cols, moods):
-        with col:
-            label = f"● {mood}" if ss.mood_filter == mood else mood
-            if st.button(label, key=f"mood_chip_{mood}", use_container_width=True):
-                ss.mood_filter = mood
-                if mood == "All":
-                    ss.last_query = ""
-                else:
-                    q = "trending nepali songs 2026" if mood == "Nepali Hits" else f"{mood} music mix"
-                    ss.last_query = q
-                    with st.spinner(f"Loading {mood}..."):
-                        try:
-                            ss.search_results = search_tracks(q, limit=SEARCH_LIMIT)
-                        except Exception:
-                            ss.search_results = []
-                ss.page = "Home"
-                st.rerun()
-
-
-def render_ytm_grid(
-    tracks: List[Dict[str, Any]],
-    key_prefix: str,
-    cols_per_row: int = 4,
-    show_play_count: bool = False,
-) -> None:
-    if not tracks:
-        st.caption("No songs found here yet.")
-        return
-
-    fav_ids = {t.get("id") for t in st.session_state.favorites}
-    for row_start in range(0, len(tracks), cols_per_row):
-        row = tracks[row_start : row_start + cols_per_row]
-        cols = st.columns(cols_per_row)
-        for col, track in zip(cols, row):
-            clean = normalize_track(track)
-            if not clean:
-                continue
-            tid = clean["id"]
-            is_fav = tid in fav_ids
-            thumb = html.escape(clean["thumbnail"] or FALLBACK_THUMBNAIL)
-            title = html.escape(clean["title"])
-            artist = html.escape(clean["artist"])
-            dur = format_duration(clean["duration"])
-            plays = clean.get("play_count", 1)
-            sub_line = (
-                f"{artist} · {plays} {'play' if plays == 1 else 'plays'}"
-                if show_play_count
-                else f"Song · {artist} · {dur}"
-            )
-
-            with col:
-                st.markdown(
-                    f"""
-                    <div class="ytm-card">
-                        <div class="ytm-thumb-wrap">
-                            <img src="{thumb}" alt="{title}" loading="lazy" />
-                        </div>
-                        <div class="ytm-card-title" title="{title}">{title}</div>
-                        <div class="ytm-card-sub" title="{artist}">{sub_line}</div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-                b_play, b_like = st.columns([3, 1])
-                with b_play:
-                    if st.button("Play", key=f"{key_prefix}_play_{tid}", use_container_width=True):
-                        open_song_page(clean, autoplay=True)
-                with b_like:
-                    if st.button("♥" if is_fav else "♡", key=f"{key_prefix}_fav_{tid}", use_container_width=True):
-                        toggle_favorite(clean)
-                        st.rerun()
-
-
-def render_home_view() -> None:
-    ss = st.session_state
-    render_top_search_bar()
-    render_mood_chips()
-    st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
-
-    if ss.last_query:
-        st.markdown('<div class="ytm-section-eyebrow">TOP RESULTS</div>', unsafe_allow_html=True)
-        st.markdown(
-            f'<div class="ytm-section-title">Results for “{html.escape(ss.last_query)}”</div>',
-            unsafe_allow_html=True,
-        )
-        render_ytm_grid(ss.search_results, key_prefix="ytm_search")
-        return
-
-    st.markdown('<div class="ytm-section-eyebrow">CHARTS · NEPAL</div>', unsafe_allow_html=True)
-    st.markdown('<div class="ytm-section-title">Trending Nepali Songs</div>', unsafe_allow_html=True)
-    render_ytm_grid(get_trending_nepali_tracks(limit=8), key_prefix="ytm_trending_nepali")
-
-    st.markdown("<div style='height:22px;'></div>", unsafe_allow_html=True)
-    st.markdown('<div class="ytm-section-eyebrow">ON REPEAT · YOUR TOP PLAYS</div>', unsafe_allow_html=True)
-    st.markdown('<div class="ytm-section-title">Your Most Listened Songs</div>', unsafe_allow_html=True)
-    most_listened = get_most_listened_tracks(limit=8)
-    if most_listened:
-        render_ytm_grid(most_listened, key_prefix="ytm_most_listened", show_play_count=True)
-    else:
-        st.caption("Songs you play will automatically rank here by listen count.")
-
-    st.markdown("<div style='height:22px;'></div>", unsafe_allow_html=True)
-    st.markdown('<div class="ytm-section-eyebrow">SAVED IN LIBRARY</div>', unsafe_allow_html=True)
-    st.markdown('<div class="ytm-section-title">Liked Music</div>', unsafe_allow_html=True)
-    if ss.favorites:
-        render_ytm_grid(ss.favorites[:8], key_prefix="ytm_home_liked")
-    else:
-        st.caption("Tap ♡ on any song to keep it here permanently.")
-
-
-def render_explore_view() -> None:
-    render_top_search_bar()
-    st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
-    st.markdown('<div class="ytm-section-eyebrow">DISCOVER</div>', unsafe_allow_html=True)
-    st.markdown('<div class="ytm-section-title">Moods & genres</div>', unsafe_allow_html=True)
-
-    categories = [
-        ("Trending Nepali Hits", "trending nepali songs 2026 official"),
-        ("Global Top Hits", "top hits music 2026"),
-        ("Late Night Chill", "chill lofi beats night"),
-        ("Workout & Energy", "high energy workout music"),
-        ("Focus & Study", "instrumental focus piano music"),
-        ("Nepali Lok & Folk", "nepali lok dohori hit songs 2026"),
-    ]
-    cols = st.columns(3)
-    for idx, (label, q) in enumerate(categories):
-        with cols[idx % 3]:
-            if st.button(label, key=f"explore_cat_{idx}", use_container_width=True):
-                st.session_state.last_query = q
-                st.session_state.page = "Home"
-                with st.spinner(f"Loading {label}..."):
-                    try:
-                        st.session_state.search_results = search_tracks(q, limit=SEARCH_LIMIT)
-                    except Exception:
-                        st.session_state.search_results = []
-                st.rerun()
-
-
-def render_library_view() -> None:
-    ss = st.session_state
-    render_top_search_bar()
-    st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
-    st.markdown('<div class="ytm-section-eyebrow">AUTO PLAYLIST · PERSISTENT</div>', unsafe_allow_html=True)
-    st.markdown(
-        f'<div class="ytm-section-title">Liked Music ({len(ss.favorites)} songs)</div>',
-        unsafe_allow_html=True,
-    )
-    if ss.favorites:
-        if st.button("Play All Liked Music", key="lib_play_all"):
-            open_song_page(ss.favorites[0], autoplay=True)
-        st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
-        render_ytm_grid(ss.favorites, key_prefix="ytm_library_grid")
-    else:
-        st.info("Songs you like (♥) stay saved here permanently until you remove them.")
-
-
-def render_song_watch_view() -> None:
-    ss = st.session_state
-    track = normalize_track(ss.current_track)
-    if not track:
-        ss.page = "Home"
-        st.rerun()
-        return
-
-    fav_ids = {t.get("id") for t in ss.favorites}
-    is_fav = track["id"] in fav_ids
-    left_col, right_col = st.columns([5, 6], gap="large")
-
-    with left_col:
-        if st.button("← Back", key="watch_back_btn"):
-            ss.page = "Home"
-            st.rerun()
-
-        thumb = html.escape(track["thumbnail"] or FALLBACK_THUMBNAIL)
-        title = html.escape(track["title"])
-        artist = html.escape(track["artist"])
-        dur = format_duration(track["duration"])
-
-        st.markdown(
-            f"""
-            <div class="ytm-watch-art">
-                <img src="{thumb}" alt="{title}" />
-                <div class="ytm-watch-title">{title}</div>
-                <div class="ytm-watch-artist">{artist} · {dur}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            if st.button("♥ Liked" if is_fav else "♡ Like", key="watch_like", use_container_width=True):
-                toggle_favorite(track)
-                st.rerun()
-        with c2:
-            if st.button("Pause" if ss.is_playing else "Play", key="watch_toggle", use_container_width=True):
-                ss.is_playing = not ss.is_playing
-                ss.player_seq += 1
-                st.rerun()
-        with c3:
-            if st.button("Next", key="watch_next", use_container_width=True):
-                step_track(1)
-        with c4:
-            if st.button("Stop", key="watch_stop", use_container_width=True):
-                stop_playback()
-
-    with right_col:
-        t_col1, t_col2 = st.columns(2)
-        with t_col1:
-            up_label = "● UP NEXT" if ss.watch_tab == "UP NEXT" else "UP NEXT"
-            if st.button(up_label, key="tab_up_next", use_container_width=True):
-                ss.watch_tab = "UP NEXT"
-                st.rerun()
-        with t_col2:
-            rel_label = "● RELATED" if ss.watch_tab == "RELATED" else "RELATED"
-            if st.button(rel_label, key="tab_related", use_container_width=True):
-                ss.watch_tab = "RELATED"
-                st.rerun()
-
-        st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
-
-        if ss.watch_tab == "RELATED":
-            tid = track["id"]
-            if tid not in ss.related_cache:
-                with st.spinner("Finding related songs..."):
-                    ss.related_cache[tid] = get_related_tracks(
-                        artist=track["artist"], title=track["title"], exclude_id=tid, limit=12
-                    )
-            queue_list = ss.related_cache.get(tid, [])
-            if not queue_list:
-                st.caption("No related tracks found for this song.")
-        else:
-            recs = ensure_recommendations(track)
-            queue_list = [track] + [t for t in recs if t.get("id") != track["id"]][:15]
-
-        for idx, item in enumerate(queue_list):
-            q_clean = normalize_track(item)
-            if not q_clean:
-                continue
-            is_active = q_clean["id"] == track["id"]
-            row_cls = "ytm-queue-row active" if is_active else "ytm-queue-row"
-            q_thumb = html.escape(q_clean["thumbnail"] or FALLBACK_THUMBNAIL)
-            q_title = html.escape(q_clean["title"])
-            q_artist = html.escape(q_clean["artist"])
-            q_dur = format_duration(q_clean["duration"])
-
-            rc1, rc2 = st.columns([6, 1])
-            with rc1:
-                st.markdown(
-                    f"""
-                    <div class="{row_cls}">
-                        <img class="ytm-queue-thumb" src="{q_thumb}" alt="{q_title}" />
-                        <div class="ytm-queue-meta">
-                            <div class="ytm-queue-title">{'🔊 ' if is_active else ''}{q_title}</div>
-                            <div class="ytm-queue-sub">{q_artist} · {q_dur}</div>
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-            with rc2:
-                if not is_active:
-                    if st.button("Play", key=f"q_play_{ss.watch_tab}_{idx}_{q_clean['id']}", use_container_width=True):
-                        open_song_page(q_clean, autoplay=True)
-
-
-def render_audio_fallback_and_status() -> None:
-    ss = st.session_state
-    track = normalize_track(ss.current_track)
-    if not track or not ss.is_playing:
-        return
-
-    tid = str(track.get("id") or "")
-    cache = ss.get("stream_url_cache")
-    stream_info = cache.get(tid) if isinstance(cache, dict) else None
-
-    if not stream_info or not stream_info.get("url"):
-        err_msg = str((stream_info or {}).get("error") or "No playable audio URL returned by yt-dlp.")
-        st.warning(
-            f"Playback blocked for **{track['title']}**: {err_msg} "
-            "On Streamlit Cloud, YouTube often blocks datacenter IPs or requires a fresh `cookies.txt`."
-        )
-        return
-
-    with st.expander("Direct Audio Fallback (use if bottom bar doesn't start)", expanded=False):
-        st.audio(stream_info["url"], autoplay=True)
-        st.caption(f"Stream format: {stream_info.get('ext', 'audio')} · {stream_info.get('acodec', 'unknown')}")
-
-
+# ----------------------------------------------------------------------------
+# Full-Width YouTube Music Bottom Player Bar (72px persistent across reruns)
+# ----------------------------------------------------------------------------
 PLAYER_JS = r"""
 <script>
 (function () {
@@ -1388,7 +913,7 @@ PLAYER_JS = r"""
   var payload = __PAYLOAD__;
 
   function fmtTime(sec) {
-    if (!sec || isNaN(sec) || !isFinite(sec) || sec < 0) return "0:00";
+    if (!sec || isNaN(sec) || sec < 0) return "0:00";
     var s = Math.floor(sec);
     var m = Math.floor(s / 60);
     var r = s % 60;
@@ -1396,113 +921,79 @@ PLAYER_JS = r"""
   }
 
   function build() {
-    var pl = {
-      v: 9,
-      track: null,
-      upcoming: [],
-      seq: -1,
-      sid: null,
-      advancing: false,
-      dragging: false,
-      pendingSeekRatio: null
-    };
+    var pl = { v: 4, track: null, upcoming: [], seq: -1, sid: null, advancing: false };
 
     var existing = D.getElementById("ytm-bottom-bar");
     if (existing) existing.remove();
-    var oldTip = D.getElementById("ytm-seek-tooltip");
-    if (oldTip) oldTip.remove();
 
     var bar = D.createElement("div");
     bar.id = "ytm-bottom-bar";
     bar.style.cssText =
-      "position:fixed;left:0;right:0;bottom:0;height:84px;z-index:999999;" +
-      "background:#141414;border-top:1px solid rgba(255,255,255,0.16);" +
-      "display:none;flex-direction:column;justify-content:center;" +
-      "padding:6px 18px 8px 18px;font-family:Roboto,sans-serif;color:#fff;box-sizing:border-box;";
+      "position:fixed;left:0;right:0;bottom:0;height:72px;z-index:999999;" +
+      "background:#212121;border-top:1px solid rgba(255,255,255,0.12);" +
+      "display:none;align-items:center;justify-content:space-between;" +
+      "padding:0 16px;font-family:Roboto,sans-serif;color:#fff;box-sizing:border-box;";
 
-    var hoverTimer = D.createElement("div");
-    hoverTimer.id = "ytm-seek-tooltip";
-    hoverTimer.style.cssText =
-      "position:fixed;bottom:90px;transform:translateX(-50%);" +
-      "background:rgba(15,15,15,0.74);backdrop-filter:blur(6px);" +
-      "border:1px solid rgba(255,255,255,0.22);color:rgba(255,255,255,0.82);" +
-      "font-size:11px;font-weight:500;padding:3px 9px;border-radius:999px;" +
-      "pointer-events:none;opacity:0;transition:opacity 0.1s ease;z-index:1000001;";
-    hoverTimer.textContent = "0:00";
-    D.body.appendChild(hoverTimer);
+    // Top thin red progress scrubber across the bar
+    var progWrap = D.createElement("div");
+    progWrap.style.cssText =
+      "position:absolute;top:-3px;left:0;right:0;height:4px;background:rgba(255,255,255,0.18);cursor:pointer;";
+    var progFill = D.createElement("div");
+    progFill.style.cssText = "height:100%;width:0%;background:#ff0033;transition:width 0.1s linear;";
+    progWrap.appendChild(progFill);
+    bar.appendChild(progWrap);
 
-    var mainRow = D.createElement("div");
-    mainRow.style.cssText =
-      "display:flex;align-items:center;justify-content:space-between;width:100%;gap:12px;";
-
+    // Left: Transport controls + Time
     var left = D.createElement("div");
-    left.style.cssText = "display:flex;align-items:center;gap:10px;flex:1;min-width:0;";
-
+    left.style.cssText = "display:flex;align-items:center;gap:14px;min-width:180px;";
     var prevBtn = D.createElement("button");
-    prevBtn.type = "button";
     prevBtn.textContent = "⏮";
     prevBtn.title = "Previous";
-    prevBtn.style.cssText = "background:none;border:none;color:#fff;font-size:17px;cursor:pointer;padding:4px;";
+    prevBtn.style.cssText = "background:none;border:none;color:#fff;font-size:18px;cursor:pointer;padding:4px;";
 
     var playBtn = D.createElement("button");
-    playBtn.type = "button";
     playBtn.textContent = "▶";
     playBtn.title = "Play / Pause";
     playBtn.style.cssText =
-      "background:#fff;border:none;color:#030303;width:36px;height:36px;border-radius:50%;" +
-      "font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;";
+      "background:#fff;border:none;color:#030303;width:38px;height:38px;border-radius:50%;" +
+      "font-size:15px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;";
 
     var nextBtn = D.createElement("button");
-    nextBtn.type = "button";
     nextBtn.textContent = "⏭";
     nextBtn.title = "Next";
-    nextBtn.style.cssText = "background:none;border:none;color:#fff;font-size:17px;cursor:pointer;padding:4px;";
+    nextBtn.style.cssText = "background:none;border:none;color:#fff;font-size:18px;cursor:pointer;padding:4px;";
 
-    var curTimeEl = D.createElement("span");
-    curTimeEl.textContent = "0:00";
-    curTimeEl.style.cssText = "font-size:11px;color:#cccccc;min-width:34px;text-align:right;font-variant-numeric:tabular-nums;";
-
-    var seekSlider = D.createElement("input");
-    seekSlider.type = "range";
-    seekSlider.min = "0";
-    seekSlider.max = "1000";
-    seekSlider.step = "1";
-    seekSlider.value = "0";
-    seekSlider.title = "Drag to jump to any time";
-    seekSlider.style.cssText =
-      "flex:1;max-width:300px;min-width:110px;height:6px;accent-color:#ff0033;cursor:pointer;";
-
-    var durTimeEl = D.createElement("span");
-    durTimeEl.textContent = "0:00";
-    durTimeEl.style.cssText = "font-size:11px;color:#aaaaaa;min-width:34px;font-variant-numeric:tabular-nums;";
+    var timeLabel = D.createElement("span");
+    timeLabel.textContent = "0:00 / 0:00";
+    timeLabel.style.cssText = "font-size:12px;color:#aaaaaa;white-space:nowrap;";
 
     left.appendChild(prevBtn);
     left.appendChild(playBtn);
     left.appendChild(nextBtn);
-    left.appendChild(curTimeEl);
-    left.appendChild(seekSlider);
-    left.appendChild(durTimeEl);
+    left.appendChild(timeLabel);
 
+    // Center: Cover Art + Title + Artist
     var center = D.createElement("div");
     center.style.cssText =
-      "display:flex;align-items:center;gap:12px;max-width:36vw;min-width:0;overflow:hidden;";
+      "display:flex;align-items:center;gap:12px;max-width:44vw;min-width:0;overflow:hidden;";
     var cover = D.createElement("img");
     cover.style.cssText = "width:44px;height:44px;border-radius:4px;object-fit:cover;flex-shrink:0;";
     var meta = D.createElement("div");
     meta.style.cssText = "min-width:0;overflow:hidden;";
     var titleEl = D.createElement("div");
     titleEl.style.cssText =
-      "font-size:13.5px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+      "font-size:14px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
     var artistEl = D.createElement("div");
     artistEl.style.cssText =
-      "font-size:11.5px;color:#aaaaaa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+      "font-size:12px;color:#aaaaaa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
     meta.appendChild(titleEl);
     meta.appendChild(artistEl);
     center.appendChild(cover);
     center.appendChild(meta);
 
+    // Right: Volume Slider
     var right = D.createElement("div");
-    right.style.cssText = "display:flex;align-items:center;gap:8px;min-width:105px;justify-content:flex-end;";
+    right.style.cssText = "display:flex;align-items:center;gap:8px;min-width:110px;justify-content:flex-end;";
     var volIcon = D.createElement("span");
     volIcon.textContent = "🔊";
     volIcon.style.cssText = "font-size:14px;color:#aaaaaa;";
@@ -1512,92 +1003,18 @@ PLAYER_JS = r"""
     volSlider.max = "1";
     volSlider.step = "0.02";
     volSlider.value = "1";
-    volSlider.style.cssText = "width:74px;accent-color:#ffffff;cursor:pointer;";
+    volSlider.style.cssText = "width:76px;accent-color:#ffffff;cursor:pointer;";
     right.appendChild(volIcon);
     right.appendChild(volSlider);
 
-    mainRow.appendChild(left);
-    mainRow.appendChild(center);
-    mainRow.appendChild(right);
-    bar.appendChild(mainRow);
+    bar.appendChild(left);
+    bar.appendChild(center);
+    bar.appendChild(right);
     D.body.appendChild(bar);
 
     var audio = D.createElement("audio");
     audio.preload = "auto";
-    audio.autoplay = true;
     audio.setAttribute("playsinline", "");
-    audio.style.display = "none";
-    D.body.appendChild(audio);
-
-    function getDuration() {
-      if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration) && audio.duration > 0) {
-        return audio.duration;
-      }
-      var t = pl.track;
-      if (t && t.duration && !isNaN(t.duration) && isFinite(t.duration) && t.duration > 0) {
-        return t.duration;
-      }
-      return 0;
-    }
-
-    function applySeekSeconds(sec) {
-      var dur = getDuration();
-      if (dur <= 0) return;
-      var clampedSec = Math.max(0, Math.min(dur, sec));
-      if (audio.readyState >= 1) {
-        try {
-          audio.currentTime = clampedSec;
-          pl.pendingSeekRatio = null;
-        } catch (e) {
-          pl.pendingSeekRatio = clampedSec / dur;
-        }
-      } else {
-        pl.pendingSeekRatio = clampedSec / dur;
-      }
-    }
-
-    function updateTooltip(ratio, clientX) {
-      var dur = getDuration();
-      var sec = Math.max(0, Math.min(1, ratio)) * dur;
-      curTimeEl.textContent = fmtTime(sec);
-      if (typeof clientX === "number") {
-        var x = Math.max(34, Math.min(P.innerWidth - 34, clientX));
-        hoverTimer.style.left = x + "px";
-        hoverTimer.textContent = fmtTime(sec);
-        hoverTimer.style.opacity = "1";
-      }
-    }
-
-    seekSlider.addEventListener("pointerdown", function () {
-      pl.dragging = true;
-    });
-    seekSlider.addEventListener("input", function () {
-      var ratio = parseFloat(seekSlider.value) / 1000;
-      var rect = seekSlider.getBoundingClientRect();
-      var xPos = rect.left + ratio * rect.width;
-      updateTooltip(ratio, xPos);
-      applySeekSeconds(ratio * getDuration());
-    });
-    seekSlider.addEventListener("change", function () {
-      var ratio = parseFloat(seekSlider.value) / 1000;
-      applySeekSeconds(ratio * getDuration());
-      pl.dragging = false;
-      hoverTimer.style.opacity = "0";
-    });
-    seekSlider.addEventListener("pointermove", function (e) {
-      var rect = seekSlider.getBoundingClientRect();
-      var ratio = pl.dragging
-        ? (parseFloat(seekSlider.value) / 1000)
-        : ((e.clientX - rect.left) / Math.max(1, rect.width));
-      updateTooltip(ratio, e.clientX);
-    });
-    seekSlider.addEventListener("pointerleave", function () {
-      if (!pl.dragging) hoverTimer.style.opacity = "0";
-    });
-    seekSlider.addEventListener("pointerup", function () {
-      pl.dragging = false;
-      hoverTimer.style.opacity = "0";
-    });
 
     function scrollTop() {
       var el = D.querySelector('[data-testid="stMain"]') || D.querySelector("section.main");
@@ -1614,7 +1031,7 @@ PLAYER_JS = r"""
         }
       }
       if (btn) { btn.click(); return; }
-      if (tries < 10) setTimeout(function () { clickSync(tries + 1); }, 300);
+      if (tries < 10) setTimeout(function () { clickSync(tries + 1); }, 350);
     }
 
     function notify(id) {
@@ -1637,33 +1054,19 @@ PLAYER_JS = r"""
       } catch (e) {}
     }
 
-    function startAudioNow() {
-      var pr = audio.play();
-      if (pr && typeof pr.then === "function") {
-        pr.then(function () { playBtn.textContent = "⏸"; })
-          .catch(function () { playBtn.textContent = "▶"; });
-      } else {
-        playBtn.textContent = "⏸";
-      }
-    }
-
     function load(t, play) {
       pl.track = t;
       pl.advancing = false;
-      pl.pendingSeekRatio = null;
       cover.src = t.thumb;
       titleEl.textContent = t.title;
       artistEl.textContent = t.artist;
-      durTimeEl.textContent = fmtTime(t.duration);
-      curTimeEl.textContent = "0:00";
-      seekSlider.value = "0";
       bar.style.display = "flex";
       audio.src = t.url;
-      audio.load();
       if (play) {
-        startAudioNow();
+        var p = audio.play();
+        if (p && p.catch) p.catch(function () {});
+        playBtn.textContent = "⏸";
       } else {
-        audio.pause();
         playBtn.textContent = "▶";
       }
       setMedia(t);
@@ -1686,43 +1089,34 @@ PLAYER_JS = r"""
     playBtn.addEventListener("click", function () {
       if (!audio.src) return;
       if (audio.paused) {
-        startAudioNow();
-        notify("__play__");
+        audio.play();
+        playBtn.textContent = "⏸";
       } else {
         audio.pause();
         playBtn.textContent = "▶";
-        notify("__pause__");
       }
     });
     prevBtn.addEventListener("click", function () { notify("__prev__"); });
     nextBtn.addEventListener("click", advance);
     volSlider.addEventListener("input", function () { audio.volume = parseFloat(volSlider.value); });
 
-    audio.addEventListener("loadedmetadata", function () {
-      var dur = getDuration();
-      if (dur > 0) durTimeEl.textContent = fmtTime(dur);
-      if (pl.pendingSeekRatio !== null && dur > 0) {
-        audio.currentTime = pl.pendingSeekRatio * dur;
-        pl.pendingSeekRatio = null;
-      }
+    progWrap.addEventListener("click", function (e) {
+      var rect = progWrap.getBoundingClientRect();
+      var ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      var dur = (pl.track && pl.track.duration > 0) ? pl.track.duration : audio.duration;
+      if (dur && !isNaN(dur)) audio.currentTime = ratio * dur;
     });
-    audio.addEventListener("canplay", function () {
-      if (pl.seq >= 0 && !audio.paused) {
-        startAudioNow();
-      }
-    });
+
     audio.addEventListener("play", function () { playBtn.textContent = "⏸"; });
     audio.addEventListener("pause", function () { playBtn.textContent = "▶"; });
     audio.addEventListener("ended", advance);
     audio.addEventListener("timeupdate", function () {
-      if (pl.dragging) return;
       var t = pl.track;
-      var dur = getDuration();
+      var dur = (t && t.duration > 0) ? t.duration : (audio.duration || 0);
       if (dur > 0) {
-        var ratio = Math.min(1, audio.currentTime / dur);
-        seekSlider.value = String(Math.round(ratio * 1000));
-        curTimeEl.textContent = fmtTime(audio.currentTime);
-        durTimeEl.textContent = fmtTime(dur);
+        var pct = Math.min(100, (audio.currentTime / dur) * 100);
+        progFill.style.width = pct + "%";
+        timeLabel.textContent = fmtTime(audio.currentTime) + " / " + fmtTime(dur);
       }
       if (t && !pl.advancing && t.duration > 5 && audio.currentTime >= t.duration - 0.4) {
         advance();
@@ -1756,8 +1150,10 @@ PLAYER_JS = r"""
         } else if (p.current) {
           if (!pl.track || pl.track.id !== p.current.id || pl.advancing) {
             load(p.current, true);
-          } else if (audio.paused) {
-            startAudioNow();
+          } else {
+            var pr = audio.play();
+            if (pr && pr.catch) pr.catch(function () {});
+            playBtn.textContent = "⏸";
           }
         }
       }
@@ -1769,36 +1165,29 @@ PLAYER_JS = r"""
   }
 
   var pl = P.__ytmPlayer;
-  if (!pl || pl.v !== 9) pl = build();
+  if (!pl || pl.v !== 4) pl = build();
   pl.sync(payload);
 })();
 </script>
 """
 
 
-def _emit_player_payload(payload: Dict[str, Any]) -> None:
+def emit_player_payload(payload: Dict[str, Any]) -> None:
     data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
-    components.html(PLAYER_JS.replace("__PAYLOAD__", data), height=1)
+    components.html(PLAYER_JS.replace("__PAYLOAD__", data), height=0)
 
 
-def _build_player_track(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    tid = str(item.get("id") or "")
-    cache = st.session_state.get("stream_url_cache")
-    if isinstance(cache, dict) and tid in cache:
-        info = cache[tid]
-    else:
-        info = resolve_stream(item.get("webpage_url", ""), get_cookies_path())
-        if info and isinstance(cache, dict):
-            cache[tid] = info
-    if not info or not info.get("url"):
+def player_track(track: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    info = resolve_stream(track.get("webpage_url", ""))
+    if not info:
         return None
     return {
-        "id": item.get("id"),
-        "title": item.get("title", ""),
-        "artist": item.get("artist", ""),
-        "thumb": item.get("thumbnail", FALLBACK_THUMBNAIL),
+        "id": track.get("id"),
+        "title": track.get("title", ""),
+        "artist": track.get("artist", ""),
+        "thumb": track.get("thumbnail", FALLBACK_THUMBNAIL),
         "url": info["url"],
-        "duration": info.get("duration") or item.get("duration") or 0,
+        "duration": info.get("duration") or track.get("duration") or 0,
     }
 
 
@@ -1808,40 +1197,358 @@ def render_player() -> None:
     track = normalize_track(ss.current_track)
     base = {"sid": ss.sid, "seq": ss.player_seq, "playing": bool(ss.is_playing and track), "scroll": scroll}
 
-    if ss.player_seq == ss.last_emitted_seq and not scroll:
-        return
-
-    ss.last_emitted_seq = ss.player_seq
-
     if not base["playing"]:
-        _emit_player_payload({**base, "current": None, "upcoming": None})
+        emit_player_payload({**base, "current": None, "upcoming": None})
         return
 
-    if ss.cached_current_payload and ss.cached_current_payload.get("id") == track.get("id"):
-        current = ss.cached_current_payload
-    else:
-        try:
-            current = _build_player_track(track)
-        except Exception as exc:
-            st.error(f"Could not extract audio stream: {exc}")
-            _emit_player_payload({**base, "current": None, "upcoming": None})
-            return
-        if not current:
-            _emit_player_payload({**base, "current": None, "upcoming": None})
-            return
-        ss.cached_current_payload = current
+    try:
+        with st.spinner("Connecting stream..."):
+            current = player_track(track)
+    except Exception as exc:
+        st.error(f"Could not extract audio stream: {exc}")
+        emit_player_payload({**base, "current": None, "upcoming": None})
+        return
+    if not current:
+        st.warning("Direct audio stream unavailable for this track.")
+        emit_player_payload({**base, "current": None, "upcoming": None})
+        return
 
-    _emit_player_payload({**base, "current": current, "upcoming": None})
+    emit_player_payload({**base, "current": current, "upcoming": None})
 
+    upcoming: List[Dict[str, Any]] = []
     queue = upcoming_tracks(track, PRELOAD_NEXT)
     ss.upcoming_cache = queue
-    upcoming: List[Dict[str, Any]] = []
-    if queue:
-        with ThreadPoolExecutor(max_workers=PRELOAD_NEXT) as pool:
-            for ready in pool.map(_build_player_track, queue):
-                if ready:
-                    upcoming.append(ready)
-    _emit_player_payload({**base, "scroll": False, "current": current, "upcoming": upcoming})
+    for item in queue:
+        try:
+            ready = player_track(item)
+        except Exception:
+            ready = None
+        if ready:
+            upcoming.append(ready)
+    emit_player_payload({**base, "scroll": False, "current": current, "upcoming": upcoming})
+
+
+# ----------------------------------------------------------------------------
+# YouTube Music UI Components
+# ----------------------------------------------------------------------------
+def render_sidebar() -> None:
+    ss = st.session_state
+    with st.sidebar:
+        st.markdown(
+            """
+            <div class="ytm-brand">
+                <span class="ytm-logo-circle"><span class="ytm-logo-tri"></span></span>
+                <span class="ytm-brand-text">Music</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if st.button("⌂  Home", key="ytm_nav_home", use_container_width=True):
+            ss.page = "Home"
+            ss.last_query = ""
+            st.rerun()
+
+        if st.button("🧭  Explore", key="ytm_nav_explore", use_container_width=True):
+            ss.page = "Explore"
+            st.rerun()
+
+        if st.button(f"▤  Library ({len(ss.favorites)})", key="ytm_nav_library", use_container_width=True):
+            ss.page = "Library"
+            st.rerun()
+
+        if ss.current_track:
+            if st.button("◉  Now Playing", key="ytm_nav_watch", use_container_width=True):
+                ss.page = "Song Page"
+                st.rerun()
+
+        st.markdown("<hr style='border-color:rgba(255,255,255,0.1);margin:10px 0;'>", unsafe_allow_html=True)
+
+        if st.button(
+            f"👍  Liked Music  ·  {len(ss.favorites)} songs",
+            key="ytm_nav_liked_playlist",
+            use_container_width=True,
+        ):
+            ss.page = "Library"
+            st.rerun()
+
+        if ss.favorites:
+            if st.button("▶  Play Liked Music", key="ytm_play_liked", use_container_width=True):
+                open_song_page(ss.favorites[0], autoplay=True)
+
+        gist_err = get_gist_writer().last_error
+        if gist_err:
+            st.caption(f"Sync warning: {gist_err}")
+
+
+def render_top_search_bar() -> None:
+    ss = st.session_state
+    with st.form("ytm_search_form", clear_on_submit=False):
+        c_input, c_btn = st.columns([6, 1])
+        with c_input:
+            query = st.text_input(
+                "Search",
+                value=ss.last_query,
+                placeholder="Search songs, albums, artists, podcasts",
+                label_visibility="collapsed",
+            )
+        with c_btn:
+            submitted = st.form_submit_button("Search", use_container_width=True)
+
+    if submitted:
+        ss.last_query = query.strip()
+        ss.page = "Home"
+        if ss.last_query:
+            with st.spinner(f'Searching "{ss.last_query}"...'):
+                try:
+                    ss.search_results = search_tracks(ss.last_query, limit=SEARCH_LIMIT)
+                except Exception as exc:
+                    st.error(f"Search failed: {exc}")
+                    ss.search_results = []
+        else:
+            ss.search_results = []
+
+
+def render_mood_chips() -> None:
+    ss = st.session_state
+    moods = ["All", "Energize", "Relax", "Workout", "Focus", "Commute"]
+    cols = st.columns(len(moods))
+    for col, mood in zip(cols, moods):
+        with col:
+            label = f"● {mood}" if ss.mood_filter == mood else mood
+            if st.button(label, key=f"mood_chip_{mood}", use_container_width=True):
+                ss.mood_filter = mood
+                if mood == "All":
+                    ss.last_query = ""
+                else:
+                    ss.last_query = f"{mood} music mix"
+                    with st.spinner(f"Loading {mood} mix..."):
+                        try:
+                            ss.search_results = search_tracks(ss.last_query, limit=SEARCH_LIMIT)
+                        except Exception:
+                            ss.search_results = []
+                ss.page = "Home"
+                st.rerun()
+
+
+def render_ytm_grid(tracks: List[Dict[str, Any]], key_prefix: str, cols_per_row: int = 4) -> None:
+    if not tracks:
+        st.caption("No songs found here yet.")
+        return
+
+    fav_ids = {t.get("id") for t in st.session_state.favorites}
+    for row_start in range(0, len(tracks), cols_per_row):
+        row = tracks[row_start : row_start + cols_per_row]
+        cols = st.columns(cols_per_row)
+        for col, track in zip(cols, row):
+            clean = normalize_track(track)
+            if not clean:
+                continue
+            tid = clean["id"]
+            is_fav = tid in fav_ids
+            thumb = html.escape(clean["thumbnail"] or FALLBACK_THUMBNAIL)
+            title = html.escape(clean["title"])
+            artist = html.escape(clean["artist"])
+            dur = format_duration(clean["duration"])
+
+            with col:
+                st.markdown(
+                    f"""
+                    <div class="ytm-card">
+                        <div class="ytm-thumb-wrap">
+                            <img src="{thumb}" alt="{title}" loading="lazy" />
+                        </div>
+                        <div class="ytm-card-title" title="{title}">{title}</div>
+                        <div class="ytm-card-sub" title="{artist}">Song · {artist} · {dur}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                b_play, b_like = st.columns([3, 1])
+                with b_play:
+                    if st.button("▶ Play", key=f"{key_prefix}_play_{tid}", use_container_width=True):
+                        open_song_page(clean, autoplay=True)
+                with b_like:
+                    if st.button("♥" if is_fav else "♡", key=f"{key_prefix}_fav_{tid}", use_container_width=True):
+                        toggle_favorite(clean)
+                        st.rerun()
+
+
+def render_home_view() -> None:
+    ss = st.session_state
+    render_top_search_bar()
+    render_mood_chips()
+    st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+
+    if ss.last_query:
+        st.markdown('<div class="ytm-section-eyebrow">TOP RESULTS</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="ytm-section-title">Results for “{html.escape(ss.last_query)}”</div>',
+            unsafe_allow_html=True,
+        )
+        render_ytm_grid(ss.search_results, key_prefix="ytm_search")
+        return
+
+    if ss.history:
+        st.markdown('<div class="ytm-section-eyebrow">LISTEN AGAIN</div>', unsafe_allow_html=True)
+        st.markdown('<div class="ytm-section-title">Speed dial</div>', unsafe_allow_html=True)
+        render_ytm_grid(ss.history[:8], key_prefix="ytm_speed_dial")
+        st.markdown("<div style='height:18px;'></div>", unsafe_allow_html=True)
+
+    if ss.favorites:
+        st.markdown('<div class="ytm-section-eyebrow">SAVED IN LIBRARY</div>', unsafe_allow_html=True)
+        st.markdown('<div class="ytm-section-title">Liked Music</div>', unsafe_allow_html=True)
+        render_ytm_grid(ss.favorites[:8], key_prefix="ytm_home_liked")
+    elif not ss.history:
+        st.markdown('<div class="ytm-section-eyebrow">WELCOME TO YOUTUBE MUSIC</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="ytm-section-title">Search a song or pick a mood above to start</div>',
+            unsafe_allow_html=True,
+        )
+
+
+def render_explore_view() -> None:
+    render_top_search_bar()
+    st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+    st.markdown('<div class="ytm-section-eyebrow">DISCOVER</div>', unsafe_allow_html=True)
+    st.markdown('<div class="ytm-section-title">Moods & genres</div>', unsafe_allow_html=True)
+
+    categories = [
+        ("🔥 Trending Hits", "top hits music 2026"),
+        ("🌙 Late Night Chill", "chill lofi beats night"),
+        ("⚡ Workout & Energy", "high energy workout music"),
+        ("🎹 Focus & Study", "instrumental focus piano music"),
+        ("🎸 Indie & Alternative", "indie alternative best songs"),
+        ("🎧 Pop & R&B", "pop r&b top tracks"),
+    ]
+    cols = st.columns(3)
+    for idx, (label, q) in enumerate(categories):
+        with cols[idx % 3]:
+            if st.button(label, key=f"explore_cat_{idx}", use_container_width=True):
+                st.session_state.last_query = q
+                st.session_state.page = "Home"
+                with st.spinner(f"Loading {label}..."):
+                    try:
+                        st.session_state.search_results = search_tracks(q, limit=SEARCH_LIMIT)
+                    except Exception:
+                        st.session_state.search_results = []
+                st.rerun()
+
+
+def render_library_view() -> None:
+    ss = st.session_state
+    render_top_search_bar()
+    st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+    st.markdown('<div class="ytm-section-eyebrow">AUTO PLAYLIST · PERSISTENT</div>', unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="ytm-section-title">Liked Music ({len(ss.favorites)} songs)</div>',
+        unsafe_allow_html=True,
+    )
+    if ss.favorites:
+        if st.button("▶  Play All Liked Music", key="lib_play_all"):
+            open_song_page(ss.favorites[0], autoplay=True)
+        st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+        render_ytm_grid(ss.favorites, key_prefix="ytm_library_grid")
+    else:
+        st.info("Songs you like (♥) stay saved here permanently until you remove them.")
+
+
+def render_song_watch_view() -> None:
+    ss = st.session_state
+    track = normalize_track(ss.current_track)
+    if not track:
+        ss.page = "Home"
+        st.rerun()
+        return
+
+    fav_ids = {t.get("id") for t in ss.favorites}
+    is_fav = track["id"] in fav_ids
+
+    left_col, right_col = st.columns([5, 6], gap="large")
+
+    # Left: Square Album Art + Metadata + YTM Action Pills
+    with left_col:
+        if st.button("← Back", key="watch_back_btn"):
+            ss.page = "Home"
+            st.rerun()
+
+        thumb = html.escape(track["thumbnail"] or FALLBACK_THUMBNAIL)
+        title = html.escape(track["title"])
+        artist = html.escape(track["artist"])
+        dur = format_duration(track["duration"])
+
+        st.markdown(
+            f"""
+            <div class="ytm-watch-art">
+                <img src="{thumb}" alt="{title}" />
+                <div class="ytm-watch-title">{title}</div>
+                <div class="ytm-watch-artist">{artist} · {dur}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            if st.button("♥ Liked" if is_fav else "♡ Like", key="watch_like", use_container_width=True):
+                toggle_favorite(track)
+                st.rerun()
+        with c2:
+            if st.button("⏸ Pause" if ss.is_playing else "▶ Play", key="watch_toggle", use_container_width=True):
+                ss.is_playing = not ss.is_playing
+                ss.player_seq += 1
+                st.rerun()
+        with c3:
+            if st.button("⏭ Next", key="watch_next", use_container_width=True):
+                step_track(1)
+        with c4:
+            if st.button("⏹ Stop", key="watch_stop", use_container_width=True):
+                stop_playback()
+
+    # Right: YTM "UP NEXT" Queue Panel
+    with right_col:
+        st.markdown(
+            """
+            <div class="ytm-queue-header">
+                <span class="ytm-tab-active">UP NEXT</span>
+                <span class="ytm-tab-muted">RELATED</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        recs = ensure_recommendations(track)
+        queue_list = [track] + [t for t in recs if t.get("id") != track["id"]][:15]
+
+        for idx, item in enumerate(queue_list):
+            q_clean = normalize_track(item)
+            if not q_clean:
+                continue
+            is_active = q_clean["id"] == track["id"]
+            row_cls = "ytm-queue-row active" if is_active else "ytm-queue-row"
+            q_thumb = html.escape(q_clean["thumbnail"] or FALLBACK_THUMBNAIL)
+            q_title = html.escape(q_clean["title"])
+            q_artist = html.escape(q_clean["artist"])
+            q_dur = format_duration(q_clean["duration"])
+
+            rc1, rc2 = st.columns([6, 1])
+            with rc1:
+                st.markdown(
+                    f"""
+                    <div class="{row_cls}">
+                        <img class="ytm-queue-thumb" src="{q_thumb}" alt="{q_title}" />
+                        <div class="ytm-queue-meta">
+                            <div class="ytm-queue-title">{'🔊 ' if is_active else ''}{q_title}</div>
+                            <div class="ytm-queue-sub">{q_artist} · {q_dur}</div>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with rc2:
+                if not is_active:
+                    if st.button("▶", key=f"q_play_{idx}_{q_clean['id']}", use_container_width=True):
+                        open_song_page(q_clean, autoplay=True)
 
 
 def main() -> None:
@@ -1864,7 +1571,6 @@ def main() -> None:
     else:
         render_home_view()
 
-    render_audio_fallback_and_status()
     render_player()
 
 
