@@ -104,7 +104,6 @@ YTM_CSS = """
         display: none !important;
     }
 
-    /* Screenshot Header Bar */
     .yt-top-chrome {
         display: flex;
         align-items: center;
@@ -192,7 +191,6 @@ YTM_CSS = """
         justify-content: center;
     }
 
-    /* Search Pill */
     [data-testid="stForm"] {
         background-color: #000000 !important;
         border: 1.5px solid #c0c0c0 !important;
@@ -394,9 +392,6 @@ YTM_CSS = """
 st.markdown(YTM_CSS, unsafe_allow_html=True)
 
 
-# ----------------------------------------------------------------------------
-# Part 1: Persistence, yt-dlp Search/Stream Resolution & UI Views
-# ----------------------------------------------------------------------------
 def get_gist_config() -> tuple:
     try:
         token = st.secrets.get("GITHUB_TOKEN")
@@ -611,7 +606,7 @@ def _base_ydl_opts(cookies_path: Optional[str]) -> Dict[str, Any]:
     opts: Dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
-        "socket_timeout": 5,
+        "socket_timeout": 6,
         "retries": 1,
         "nocheckcertificate": True,
     }
@@ -730,34 +725,60 @@ def get_related_tracks(artist: str, title: str, exclude_id: str, limit: int = 12
     return collected[:limit]
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=900, show_spinner=False)
 def resolve_stream(webpage_url: str, cookies_path: Optional[str]) -> Optional[Dict[str, Any]]:
     if not webpage_url:
         return None
-    opts: Dict[str, Any] = {
-        **_base_ydl_opts(cookies_path),
-        "format": "bestaudio[ext=m4a]/bestaudio[acodec!=none]/best[acodec!=none]/best",
-        "noplaylist": True,
-    }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(webpage_url, download=False)
-    if not isinstance(info, dict):
-        return None
 
-    url = info.get("url")
-    if not url:
-        for fmt in reversed(info.get("formats") or []):
-            if isinstance(fmt, dict) and fmt.get("url") and fmt.get("acodec") != "none":
-                url = fmt["url"]
-                break
-    if not url:
-        return None
+    format_selectors = [
+        "bestaudio[ext=m4a]/bestaudio[acodec!=none]",
+        "best[acodec!=none]/best",
+    ]
+    client_attempts = [
+        ["web", "web_safari", "android"],
+        ["tv_embedded", "ios", "mweb"],
+    ]
 
-    try:
-        duration = float(info.get("duration") or 0.0)
-    except (TypeError, ValueError):
-        duration = 0.0
-    return {"url": str(url), "duration": duration}
+    last_err = ""
+    for clients in client_attempts:
+        for fmt_selector in format_selectors:
+            opts: Dict[str, Any] = {
+                **_base_ydl_opts(cookies_path),
+                "format": fmt_selector,
+                "noplaylist": True,
+                "extractor_args": {"youtube": {"player_client": clients}},
+            }
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(webpage_url, download=False)
+                if not isinstance(info, dict):
+                    continue
+
+                url = info.get("url")
+                chosen_fmt = info
+                if not url:
+                    for fmt in reversed(info.get("formats") or []):
+                        if isinstance(fmt, dict) and fmt.get("url") and fmt.get("acodec") != "none":
+                            url = fmt["url"]
+                            chosen_fmt = fmt
+                            break
+
+                if url:
+                    try:
+                        duration = float(info.get("duration") or 0.0)
+                    except (TypeError, ValueError):
+                        duration = 0.0
+                    return {
+                        "url": str(url),
+                        "duration": duration,
+                        "ext": str(chosen_fmt.get("ext") or "audio"),
+                        "acodec": str(chosen_fmt.get("acodec") or "audio"),
+                        "error": "",
+                    }
+            except Exception as exc:
+                last_err = str(exc)
+
+    return {"error": last_err or "No playable audio stream returned by yt-dlp."}
 
 
 def init_state() -> None:
@@ -1337,9 +1358,29 @@ def render_song_watch_view() -> None:
                         open_song_page(q_clean, autoplay=True)
 
 
-# ----------------------------------------------------------------------------
-# Part 2: Audio Engine, Fast Start & Working Seek Slider
-# ----------------------------------------------------------------------------
+def render_audio_fallback_and_status() -> None:
+    ss = st.session_state
+    track = normalize_track(ss.current_track)
+    if not track or not ss.is_playing:
+        return
+
+    tid = str(track.get("id") or "")
+    cache = ss.get("stream_url_cache")
+    stream_info = cache.get(tid) if isinstance(cache, dict) else None
+
+    if not stream_info or not stream_info.get("url"):
+        err_msg = str((stream_info or {}).get("error") or "No playable audio URL returned by yt-dlp.")
+        st.warning(
+            f"Playback blocked for **{track['title']}**: {err_msg} "
+            "On Streamlit Cloud, YouTube often blocks datacenter IPs or requires a fresh `cookies.txt`."
+        )
+        return
+
+    with st.expander("Direct Audio Fallback (use if bottom bar doesn't start)", expanded=False):
+        st.audio(stream_info["url"], autoplay=True)
+        st.caption(f"Stream format: {stream_info.get('ext', 'audio')} · {stream_info.get('acodec', 'unknown')}")
+
+
 PLAYER_JS = r"""
 <script>
 (function () {
@@ -1749,7 +1790,7 @@ def _build_player_track(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         info = resolve_stream(item.get("webpage_url", ""), get_cookies_path())
         if info and isinstance(cache, dict):
             cache[tid] = info
-    if not info:
+    if not info or not info.get("url"):
         return None
     return {
         "id": item.get("id"),
@@ -1786,7 +1827,6 @@ def render_player() -> None:
             _emit_player_payload({**base, "current": None, "upcoming": None})
             return
         if not current:
-            st.warning("Direct audio stream unavailable for this track.")
             _emit_player_payload({**base, "current": None, "upcoming": None})
             return
         ss.cached_current_payload = current
@@ -1824,6 +1864,7 @@ def main() -> None:
     else:
         render_home_view()
 
+    render_audio_fallback_and_status()
     render_player()
 
 
